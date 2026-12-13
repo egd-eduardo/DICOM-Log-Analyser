@@ -205,3 +205,22 @@ tr.clickable:hover, tr.clickable:focus { background: var(--panel-2); }
 .act-tip .r strong { min-width: 44px; text-align: right; }
 .act-tip .hint { color: var(--muted); margin-top: 4px; }
 .act-table summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+
+/* Known issues (Overview) */
+.iss { margin: 16px 0; }
+.iss h2 { margin-bottom: 4px; }
+.iss-card { border: 1px solid var(--border); border-left: 5px solid var(--muted); border-radius: 8px; background: var(--panel); padding: 10px 14px; margin: 8px 0; }
+.iss-card.critical { border-left-color: var(--danger); }
+.iss-card.high { border-left-color: var(--warn); }
+.iss-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.iss-head h3 { margin: 0; font-size: 1rem; text-transform: none; letter-spacing: normal; color: var(--text); }
+.iss-badge { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; border-radius: 4px; padding: 1px 6px; border: 1px solid currentColor; }
+.iss-badge.critical { color: var(--danger); }
+.iss-badge.high { color: var(--warn); }
+.iss-badge.medium { color: var(--muted); }
+.iss-badge.ongoing { color: var(--danger); background: transparent; }
+.iss-card p { margin: 4px 0; }
+.iss-card ul { margin: 4px 0 4px 18px; padding: 0; }
+.iss-card details summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.iss-checked summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.iss-none { border: 1px solid var(--border); border-left: 5px solid var(--ok); border-radius: 8px; background: var(--panel); padding: 10px 14px; }

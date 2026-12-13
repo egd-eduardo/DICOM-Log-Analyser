@@ -53,6 +53,14 @@ public sealed class LiveIndexer(SourceRepository sources, ScanCoordinator coordi
                         if (info.Exists) now[rel] = (info.Length, info.LastWriteTimeUtc);
                     }
 
+                    // A folder's modification time changes when a file is created in it: a log rolling over to a new
+                    // file (for example at midnight) is then picked up by the scan, which follows the newest file.
+                    foreach (var dir in source.SelectedFiles!.Select(r => r.LastIndexOf('/') is var i and > 0 ? r[..i] : "").Append("").Distinct(StringComparer.Ordinal))
+                    {
+                        var info = new DirectoryInfo(dir.Length == 0 ? source.Path : Path.Combine(source.Path, dir));
+                        if (info.Exists) now["\0dir:" + dir] = (0, info.LastWriteTimeUtc);
+                    }
+
                     var changed = !_seen.TryGetValue(source.Id, out var before) || before.Count != now.Count || now.Any(kv => !before.TryGetValue(kv.Key, out var b) || b != kv.Value);
                     _seen[source.Id] = now;
                     // The first check after start-up also catches up on lines written while the application was closed.

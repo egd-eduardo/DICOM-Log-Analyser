@@ -13,6 +13,10 @@ Every value in these files is invented for testing. They contain **no real patie
   retrievals, `Receiving` progress lines with `StUID`/`SeUID`, upload jobs, C-STORE sends with `Dest AET`), with every
   identifier, name, address and path invented.
 
+* `b3d-audit/` copies the folder layout of a B3D audit folder (`IIS`, `VOL`, `msi`) and the line layout of those
+  services: `EXCEPTION` lines, multi-word categories such as `MSIServiceApp (a) Error!`, lines without a category and
+  .NET stack traces. All users, organisations, identifiers, paths and addresses are invented.
+
 The line layout follows the two formats observed in the sample archive (B3DWEB Gateway and DICOM Router).
 Never replace these files with real logs, and never add real logs, screenshots of real logs or real identifiers
 anywhere in this repository.

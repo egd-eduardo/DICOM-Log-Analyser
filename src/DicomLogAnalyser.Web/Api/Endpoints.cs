@@ -134,6 +134,9 @@ public static class Endpoints
             return Results.Json(worklist.Analyse(ids.Count > 0 ? ids : null, hours));
         });
 
+        // Known issues (expired or untrusted certificates, refused connections, full disks...) found in the indexed logs.
+        api.MapGet("/issues", (IssueService issues) => Results.Json(issues.Build()));
+
         // Equipment named in the logs with its modality ("Mod US, PHILLIS4"), for the equipment filters.
         api.MapGet("/equipment", (EquipmentService equipment) => Results.Json(equipment.List()));
 
@@ -255,7 +258,8 @@ public static class Endpoints
             }
 
             var saved = source.SelectedFiles is not null;
-            var chosen = new HashSet<string>(source.SelectedFiles ?? FileSelection.Default(files), StringComparer.Ordinal);
+            var newest = new HashSet<string>(FileSelection.Default(files), StringComparer.Ordinal);
+            var chosen = new HashSet<string>((source.SelectedFiles ?? []).Concat(newest), StringComparer.Ordinal);
             var seen = new HashSet<string>(source.SeenFiles ?? [], StringComparer.Ordinal);
             return Results.Json(new
             {
@@ -270,6 +274,8 @@ public static class Endpoints
                     modifiedUtc = f.ModifiedUtc,
                     modifiedDate = f.ModifiedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     selected = chosen.Contains(f.RelPath),
+                    // The newest file of each active log is always analysed (and chosen again at every start).
+                    live = newest.Contains(f.RelPath),
                     isNew = saved && source.SeenFiles is not null && !seen.Contains(f.RelPath) && !chosen.Contains(f.RelPath),
                 }),
             });
@@ -288,13 +294,15 @@ public static class Endpoints
                 return Results.Json(new { error = "unreachable", message = "The folder could not be listed, so the choice cannot be checked." }, statusCode: StatusCodes.Status409Conflict);
             }
 
-            var problem = FileSelection.Validate(input.Files, files);
+            // The newest file of each active log is always part of the choice.
+            var requested = (input.Files ?? []).Concat(FileSelection.Default(files)).Distinct(StringComparer.Ordinal).ToList();
+            var problem = FileSelection.Validate(requested, files);
             if (problem is not null) return Bad(problem);
-            repo.SetSelection(id, input.Files!, files.Select(f => f.RelPath).ToList());
+            repo.SetSelection(id, requested, files.Select(f => f.RelPath).ToList());
             var actor = SecurityMiddleware.CurrentSession(ctx).Identity;
-            audit.Write(actor, "selection_changed", new Dictionary<string, object?> { ["sourceId"] = id, ["files"] = input.Files!.Count });
+            audit.Write(actor, "selection_changed", new Dictionary<string, object?> { ["sourceId"] = id, ["files"] = requested.Count });
             if (source.Enabled) coordinator.EnqueueScan(actor, [id]);
-            return Results.Json(new { id, files = input.Files!.Count });
+            return Results.Json(new { id, files = requested.Count });
         });
 
         // Folder choice without typing: the native dialog of this computer (local mode) or the in-app browser.
@@ -671,6 +679,8 @@ public static class Endpoints
         var category = q["category"].ToString();
         if (text.Length > FtsQuery.MaxInputLength || category.Length > 200) return (null, "The search text is too long.");
         // Equipment filter: the AE title must appear in the event, as an extra required (quoted) term.
+        var issue = q["issue"].ToString();
+        if (issue.Length > 0 && IssueService.Find(issue) is null) return (null, "Unknown issue.");
         var aet = q["aet"].ToString();
         if (aet.Length > 0)
         {
@@ -684,6 +694,7 @@ public static class Endpoints
             MinLevel = level,
             SourceIds = ids,
             Category = category.Length == 0 ? null : category,
+            Issue = issue.Length == 0 ? null : issue,
             FromMs = from,
             ToMs = to,
             ExceptionsOnly = q["exceptions"] == "1",

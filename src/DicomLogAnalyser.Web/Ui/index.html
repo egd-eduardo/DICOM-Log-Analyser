@@ -45,6 +45,12 @@
       <div class="row between"><h1>Overview</h1><button id="ov-refresh" class="ghost">Refresh</button></div>
       <div id="ov-cards" class="cards"></div>
       <div id="ov-gaps"></div>
+      <section id="iss" class="iss" aria-labelledby="iss-title">
+        <h2 id="iss-title">Known issues</h2>
+        <p class="muted small">Problems recognised by their wording in any indexed log, such as an expired or untrusted certificate, a failed TLS connection, refused connections or a full disk. Each line counts for one issue only. Click <strong>Show events</strong> to open them in Search.</p>
+        <div id="iss-list"></div>
+        <details class="iss-checked"><summary>What is checked</summary><ul id="iss-catalogue" class="small"></ul></details>
+      </section>
       <section id="act" class="act" aria-labelledby="act-title">
         <div class="row between act-head">
           <h2 id="act-title">Activity over time</h2>
@@ -91,6 +97,7 @@
           <div class="filter-grid">
             <label>Minimum level <select id="f-level"><option value="">Any</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option></select></label>
             <label>Source <select id="f-source"><option value="">All sources</option></select></label>
+            <label>Known issue <select id="f-issue"><option value="">Any</option></select></label>
             <label>Equipment (AE title) <select id="f-aet"><option value="">All equipment</option></select></label>
             <label>Category <select id="f-category"><option value="">All categories</option></select></label>
             <label>From (UTC) <input id="f-from" type="datetime-local" step="1"></label>
@@ -152,7 +159,7 @@
     <section id="tab-sources" class="panel hidden">
       <div class="row between"><h1>Sources</h1><div><button id="scan-all" class="primary">Scan all enabled sources</button> <button id="scan-cancel" class="ghost">Cancel scan</button></div></div>
       <div class="intro">
-        <p><strong>A source is one folder with log files.</strong> Add one source for each folder you want to analyse, for example the B3DWEB Gateway folder and the DICOM Router folder of each site. You can add as many folders as you need; they are searched together.</p>
+        <p><strong>A source is one folder with log files.</strong> Add one source for each folder you want to analyse, for example the B3D audit folder (with its Gateway, IIS, VOL and MSI subfolders) and the DICOM Router folder of each site. You can add as many folders as you need; they are searched together.</p>
         <p class="muted small">Folders are only read, never changed. New lines are picked up automatically. Use <strong>Files</strong> to choose which files of a folder are analysed (at most 5 days).</p>
       </div>
       <h2 id="src-count">Your folders</h2>
@@ -161,7 +168,7 @@
         <div class="row between"><h2 id="ch-title">Files analysed</h2><button id="ch-close" type="button" class="ghost">Close</button></div>
         <p id="ch-help" class="muted small"></p>
         <div class="row">
-          <button id="ch-latest" type="button" class="ghost">Select latest 5 days</button>
+          <button id="ch-latest" type="button" class="ghost">Newest files only</button>
           <button id="ch-none" type="button" class="ghost">Clear</button>
           <span id="ch-summary" class="small"></span>
         </div>
@@ -178,7 +185,7 @@
           <button type="button" id="s-browse" class="ghost">Browse…</button>
         </div>
         <p id="s-path-help" class="muted small"></p>
-        <label>Time zone of the logs <input id="s-tz" list="tz-list" maxlength="64" placeholder="e.g. Europe/Lisbon (needed for B3DWEB Gateway logs)"></label>
+        <label>Time zone of the logs <input id="s-tz" list="tz-list" maxlength="64" placeholder="e.g. Europe/Lisbon (needed for B3D logs)"></label>
         <p id="s-tz-help" class="muted small"></p>
         <datalist id="tz-list"></datalist>
         <label>Log format <select id="s-format"><option value="auto">Detect automatically</option></select></label>

@@ -3,7 +3,10 @@ using DicomLogAnalyser.Core.Sources;
 
 namespace DicomLogAnalyser.Tests;
 
-/// <summary>At most 5 calendar days of files (by last-modified date) are analysed per folder; bundles are not limited.</summary>
+/// <summary>
+/// By default the newest file of each active log is analysed (chosen again at every start, followed when a log rolls
+/// over); users may add older files within 5 calendar days per folder; bundles are not limited.
+/// </summary>
 public class SelectionTests
 {
     private static readonly TimeZoneInfo Lisbon = TimeZoneInfo.FindSystemTimeZoneById("Europe/Lisbon");
@@ -22,12 +25,48 @@ public class SelectionTests
     }
 
     [Fact]
-    public void Default_choice_is_the_latest_five_calendar_days()
+    public void Default_choice_is_the_newest_file_of_each_log()
     {
-        var files = Enumerable.Range(1, 8).Select(d => F($"f{d}", d)).ToList();
-        Assert.Equal(["f4", "f5", "f6", "f7", "f8"], FileSelection.Default(files).Order().ToArray());
-        Assert.Equal(5, FileSelection.SpanDays(files.Where(f => f.RelPath is "f4" or "f8")));
+        var files = Enumerable.Range(1, 8).Select(d => F($"gateway-{d:00}.log", d)).ToList();
+        Assert.Equal(["gateway-08.log"], FileSelection.Default(files));
+        Assert.Equal(5, FileSelection.SpanDays(files.Where(f => f.RelPath is "gateway-04.log" or "gateway-08.log")));
         Assert.Empty(FileSelection.Default([]));
+    }
+
+    [Theory]
+    [InlineData("Gateway/0/B3DWEB20261213.log", "Gateway/0|bdweb.log")]
+    [InlineData("Gateway/0/B3DWEB20261212.log", "Gateway/0|bdweb.log")]
+    [InlineData("IIS/B3DWEB20261213_2.log", "IIS|bdweb.log")]
+    [InlineData("app.log.1", "|app.log")]
+    [InlineData("app.log.2.gz", "|app.log")]
+    [InlineData("VIDAcare.Connector.log", "|vidacareconnector.log")]
+    public void Files_of_one_log_share_a_stream(string path, string key) => Assert.Equal(key, FileSelection.StreamKey(path));
+
+    [Fact]
+    public void Default_choice_covers_every_active_subfolder_of_an_audit_folder()
+    {
+        static CandidateFile A(string path, int month, int day, int hour = 12) =>
+            new(path, 1, new DateTimeOffset(2026, month, day, hour, 0, 0, TimeSpan.Zero), new DateOnly(2026, month, day));
+        var files = new List<CandidateFile>
+        {
+            A("Gateway/0/B3DWEB20261213.log", 12, 13), A("Gateway/0/B3DWEB20261212.log", 12, 12),
+            A("Gateway/Litoral/B3DWEB20261213.log", 12, 13, 5),
+            A("Gateway/AWS/B3DWEB20260426.log", 4, 26),          // a gateway that no longer runs
+            A("IIS/B3DWEB20261213_1.log", 12, 13, 9), A("IIS/B3DWEB20261213_2.log", 12, 13, 15),
+            A("msi/B3DWEB20261212.log", 12, 12),                 // still within 5 days of the newest file
+            A("VOL/B3DWEB20261213.log", 12, 13),
+            A("Updater/B3DWEB20261119.log", 11, 19),             // silent for more than 5 days
+        };
+        Assert.Equal(["Gateway/0/B3DWEB20261213.log", "Gateway/Litoral/B3DWEB20261213.log", "IIS/B3DWEB20261213_2.log", "VOL/B3DWEB20261213.log", "msi/B3DWEB20261212.log"],
+            FileSelection.Default(files));
+
+        // While running: the log rolls over to a new file, which is followed; older choices outside 5 days are dropped.
+        files.Add(A("Gateway/0/B3DWEB20261214.log", 12, 14));
+        var followed = FileSelection.Follow(["Gateway/0/B3DWEB20261212.log", "Gateway/0/B3DWEB20261213.log"], files);
+        Assert.Contains("Gateway/0/B3DWEB20261214.log", followed);
+        Assert.Contains("Gateway/0/B3DWEB20261212.log", followed);
+        files.Add(A("Gateway/0/B3DWEB20261218.log", 12, 18));
+        Assert.DoesNotContain("Gateway/0/B3DWEB20261212.log", FileSelection.Follow(followed, files));
     }
 
     [Fact]
@@ -54,19 +93,45 @@ public class SelectionTests
     }
 
     [Fact]
-    public void Folder_scan_analyses_only_the_latest_five_days_and_saves_the_choice()
+    public void Folder_scan_analyses_the_newest_file_and_saves_the_choice()
     {
         using var f = new IndexFixture();
         WriteDailyFiles(f.LogDir, 8);
         var s = f.AddSource("Europe/Lisbon");
         var summary = f.Scan(s);
-        Assert.Equal(5, f.Count());
-        Assert.Equal(3, summary.FilesNotSelected);
-        Assert.Equal(0, f.Count("message='day 1' OR message='day 3'"));
+        Assert.Equal(1, f.Count());
+        Assert.Equal(1, f.Count("message='day 8'"));
+        Assert.Equal(7, summary.FilesNotSelected);
         var saved = f.Sources.Get(s.Id)!;
-        Assert.Equal(5, saved.SelectedFiles!.Count);
-        Assert.Equal(3, saved.UnselectedFiles);
+        Assert.Equal(["gateway-08.log"], saved.SelectedFiles!);
+        Assert.Equal(7, saved.UnselectedFiles);
         Assert.Equal(0, saved.NewFiles);
+    }
+
+    [Fact]
+    public void Rollover_is_followed_and_a_restart_returns_to_the_newest_file()
+    {
+        using var f = new IndexFixture();
+        WriteDailyFiles(f.LogDir, 3);
+        var s = f.AddSource("Europe/Lisbon");
+        f.Scan(s);
+        f.Sources.SetSelection(s.Id, ["gateway-01.log", "gateway-03.log"]);  // the user adds an older day
+        f.Scan(s);
+        Assert.Equal(2, f.Count());
+
+        // The service starts a new file: it is analysed without any action, and the added older day stays.
+        var next = Path.Combine(f.LogDir, "gateway-04.log");
+        File.WriteAllText(next, "INF 2026.11.04 10:00:00 SPS - day 4\n");
+        File.SetLastWriteTimeUtc(next, new DateTime(2026, 11, 4, 12, 0, 0, DateTimeKind.Utc));
+        f.Scan(s);
+        Assert.Equal(["gateway-01.log", "gateway-03.log", "gateway-04.log"], f.Sources.Get(s.Id)!.SelectedFiles!);
+        Assert.Equal(1, f.Count("message='day 4'"));
+
+        // Start of the analyser: back to the newest file only.
+        f.Sources.ClearSelection(s.Id);
+        f.Scan(s);
+        Assert.Equal(["gateway-04.log"], f.Sources.Get(s.Id)!.SelectedFiles!);
+        Assert.Equal(1, f.Count());
     }
 
     [Fact]
@@ -76,21 +141,20 @@ public class SelectionTests
         WriteDailyFiles(f.LogDir, 5);
         var s = f.AddSource("Europe/Lisbon");
         f.Scan(s);
-        Assert.Equal(5, f.Count());
+        Assert.Equal(1, f.Count()); // the newest file
 
         f.Sources.SetSelection(s.Id, ["gateway-04.log", "gateway-05.log"]);
         f.Scan(s);
         Assert.Equal(2, f.Count());
         Assert.Equal(2L, Scalar(f, "SELECT count(*) FROM files"));
 
-        // An unticked file that keeps being written to is not "new".
-        File.SetLastWriteTimeUtc(Path.Combine(f.LogDir, "gateway-01.log"), DateTime.UtcNow.AddMinutes(5));
+        // An unticked file that was in the folder when the choice was made is not "new".
         Assert.Equal(0, f.Scan(s).FilesNew);
 
-        // A file appearing after the choice is reported as new and not analysed.
-        var newer = Path.Combine(f.LogDir, "gateway-new.log");
-        File.WriteAllText(newer, "INF 2026.11.06 10:00:00 SPS - new day\n");
-        File.SetLastWriteTimeUtc(newer, DateTime.UtcNow.AddMinutes(5));
+        // An older file appearing after the choice (for example copied in) is reported as new and not analysed.
+        var older = Path.Combine(f.LogDir, "gateway-00.log");
+        File.WriteAllText(older, "INF 2026.10.31 10:00:00 SPS - copied in\n");
+        File.SetLastWriteTimeUtc(older, new DateTime(2026, 10, 31, 12, 0, 0, DateTimeKind.Utc));
         var summary = f.Scan(s);
         Assert.Equal(2, f.Count());
         Assert.Equal(1, summary.FilesNew);

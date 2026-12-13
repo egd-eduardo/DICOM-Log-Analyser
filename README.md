@@ -12,7 +12,9 @@
 
 ## What it does
 
-* Reads **B3DWEB Gateway** logs (`INF 2026.11.03 09:40:29 SPS - ...`) and **DICOM Router** logs
+* Reads the logs of the **B3D services** in an audit folder: **Gateway** (one subfolder per gateway), **IIS** (web and
+  viewer services), **VOL** (volumizer), **MSI** and Updater, all in the B3D layout (`INF 2026.11.03 09:40:29 SPS - ...`,
+  `EXCEPTION 2026.12.13 15:12:43 MSIServiceApp (a) Error! - ...`, and lines without a category), and **DICOM Router** logs
   (`2026-10-27 00:00:06.059 +00:00 [INF] DicomRouter.Dicom.RouterScp: ...`), including multi-line .NET exception
   traces. No other format (for example a PACS product log) is claimed until representative samples are supplied;
   parsers are modular ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#adding-a-log-format)).
@@ -57,6 +59,14 @@
   the usual one, different software under one title, invalid or generic default titles, a title suggesting another
   vendor than the reported software, and failed associations. With live indexing it refreshes every 10 seconds. Query
   keys and items need the provider's DEBUG logging; the provider's own outgoing queries are left out.
+* **Known issues** (Overview): problems recognised by their wording in any log, such as an **expired or untrusted
+  SSL/TLS certificate**, a TLS handshake failure, refused or dropped connections, timeouts, a full disk, database
+  errors, refused DICOM associations and B3D service problems (MSI not ready, image counts differing between disk and
+  database). Each issue shows how often and when it occurred (including the typical repeat interval, which reveals a
+  scheduled call that keeps failing), whether it is **still occurring** at the end of its log, the files it appears in,
+  what it usually means and what to check; **Show events** opens exactly those lines in Search (filter *Known issue*).
+  Each line counts for one issue only (a "connection closed" caused by an untrusted certificate is a certificate
+  issue). Only the listed patterns are looked for, so an empty list does not prove that everything works.
 * Overview: event, error and warning counts, per-source coverage, errors per day, categories/components, most
   frequent error patterns (identifiers masked) and files with read or parse problems.
 * Secure import of log bundles (.zip, .gz, .log, .txt) from computers the analyser cannot reach.
@@ -172,15 +182,22 @@ reports whether the folder exists, is readable, how many files it contains, whet
 and whether it is a mapped drive or a read-only mount. Sources can be relabelled, enabled/disabled, rescanned and
 deleted; deleting a folder source removes only its index, never the original files.
 
-**At most 5 days of files per folder.** Each folder source analyses only the files you choose, and their
-last-modified dates must lie within 5 consecutive calendar days (counted in the source's time zone). When you add a
-folder, the files of its most recent 5 days are pre-selected and the **file chooser** opens; reopen it later with
-**Files** in the source list. Chosen files are read completely. Unticking a file removes its events from the index.
-Files that appear later are listed as *new, not chosen* (and flagged in the overview and search notes) until you tick
-them. A chosen file keeps being analysed after log rotation, under its original name. Imported bundles are not limited:
-you choose their content when you create the zip.
+**The newest file of each log is always analysed.** For each folder source the analyser picks the newest file of every
+log stream: every subfolder (for example each gateway under `Gateway`, and `IIS`, `VOL`, `msi`), and within a folder
+every log whose file names differ only in dates and counters (`B3DWEB20261213.log`, `B3DWEB20261213_2.log`,
+`app.log.1`). Streams whose newest file is more than 5 days older than the folder's newest file (a gateway that no
+longer runs) are left out. This choice is made **again every time the analyser starts**, and while it runs a log that
+rolls over to a new file (for example at midnight) is followed automatically. Point a source at the whole audit folder
+(for example `Y:\3dnet\Audits`) to cover all services and gateways at once.
 
-**Check the time zone** for B3DWEB Gateway sources: their timestamps have no UTC offset. For a new source or bundle
+**Older files on request, at most 5 days.** Open the **file chooser** with **Files** in the source list to tick older
+files; they are analysed until the next start. All chosen files' last-modified dates must lie within 5 consecutive
+calendar days (counted in the source's time zone). Chosen files are read completely; unticking a file removes its
+events from the index. To look in older files without indexing them, use **Find in files** on the Search tab. A chosen
+file keeps being analysed after log rotation, under its original name. Imported bundles are not limited: you choose
+their content when you create the zip.
+
+**Check the time zone** for B3D sources: their timestamps have no UTC offset. For a new source or bundle
 the field is pre-filled with the time zone of the computer running the browser (for example `Europe/Lisbon`) when the
 server recognises it, otherwise with the server's own time zone read from its operating system; change it when the
 logs were written elsewhere. The list offers every name the server accepts. Both forms work: IANA (`Europe/Lisbon`) and

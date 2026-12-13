@@ -53,8 +53,15 @@ FileEnumerator ──> per file: fingerprint check ──> LineReader (byte offs
 ## File selection (at most 5 days per folder)
 
 Folder sources store the chosen files (`sources.selected_files`) and the files present when the choice was made
-(`selection_seen`). `FileSelection` lists candidates with their last-modified date in the source's time zone, proposes
-the most recent 5 calendar days, and validates any choice (at most 5 consecutive calendar days, files must exist). At
+(`selection_seen`). `FileSelection` lists candidates with their last-modified date in the source's time zone. The default choice
+(`Default`) is the newest file of every active stream; a stream is the folder plus the file name without digits and
+separators (`StreamKey`: `IIS/B3DWEB20261213_2.log` and `IIS/B3DWEB20261212.log` are one stream), and a stream is active
+when its newest file is within 5 calendar days of the folder's newest file. At start-up, before the application accepts
+requests, `ScanCoordinator` clears the choice of every enabled folder (`ClearSelection`) and queues a scan, which makes
+the default choice again. During scans, `Follow` adds the newest file of every active stream to a saved choice (a log
+that rolled over) and drops chosen files more than 5 days older than the newest chosen file; the live watcher also
+watches the folders' modification times, which change when a file is created. Any choice is validated (at most 5
+consecutive calendar days, files must exist), and the chooser API always includes the newest files. At
 each scan, only chosen files are processed; files no longer chosen have their events and state removed; unchosen files
 that were not present at choice time are counted as *new* (`new_files`) and reported. Log rotation keeps both the
 renamed file (its indexed content) and the chosen name. Bundles have no selection and are indexed completely. Schema
@@ -130,6 +137,18 @@ volume, against about 3 times before) and the first scan slower; see the measure
 * `/api/activity?aet=A,B` (up to 50) keeps only events naming one of the AE titles as a whole word (case-insensitive),
   pre-filtered with escaped `LIKE`. `/api/search?aet=A` adds the AE title as one more required quoted term. AE titles
   are validated: printable, no backslash, comma or double quote.
+
+## Known issues
+
+* `IssueService.Catalogue` lists each issue with its phrases, severity, meaning and what to check. `GET /api/issues`
+  runs one full-text query per issue: any of its phrases, and none of the phrases of the issues before it
+  (`MatchExpression`), so each event counts once, for the first matching issue (certificate problems before dropped
+  connections). Phrases are matched as substrings in message, stack trace, category and component, ignoring case and
+  accents (trigram index).
+* Per issue: count, error count, first and last time, typical interval ((last - first) / (count - 1)), the five files
+  with most occurrences, the latest event, and *still occurring* when in at least one file the last occurrence is within
+  30 minutes of that file's newest event. Cached until the index changes.
+* `/api/search?issue=<id>` applies the same expression, so Search shows exactly the counted lines.
 
 ## Find in files
 

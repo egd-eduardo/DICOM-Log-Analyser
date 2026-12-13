@@ -1,0 +1,12 @@
+WARNING 2026.12.13 00:00:00 STI - UpdateGRDStudyMetaInfo could not find study with OrgId 7, StudyOUID 2.25.274651103989276515520963107345
+WARNING 2026.12.13 00:00:01 DSH - Could not delete study! Number of images on disk are different from the number of images in database. StudyDBID 2002
+INF 2026.12.13 00:00:02 CVP - Added 1 volume(s) to core volumization queue. ActiveCount 7, Queued 1
+INF 2026.12.13 00:00:03 VGA - Logical volumization, Elapsed Time 2.06, #Series 3, #Images 412, AST 172, AS/s 6, AS/m 349, AS/h 20926, AS/d 502212, StudyOUID 2.25.274651103989276515520963107345
+INF 2026.12.13 00:00:04 MPP - Association 12 OK for Volumizer: (3. Time(Sec):0.84) 
+INF 2026.12.13 00:00:05 APT - QueueInsertPatientsForAssociations, added 2 associations for 7, DateRange 12/12/2026 00:00:00/12/13/2026 00:00:00, Elapsed Time 0.84
+INF 2026.12.13 00:00:06 GRM - Processed Pull, Received 12 messages. CallerNodeID 15, Requested AllNodes, CalleeNodeID 1, OrgID 7, IsSuccess Ok
+WARNING 2026.12.13 00:00:07 GRM - Failed processing (1/1) 99, OrgID 7, FailedMsgCount 1, Types UpdateStudyNodeInfo UpdateStudy RemoveStudy , SrcNode 15
+WARNING 2026.12.13 00:00:08 current value: 4
+WARNING 2026.12.13 00:00:08 database value: True
+   at System.Data.Linq.DataContext.SubmitChanges(ConflictMode failureMode)
+INF 2026.12.13 00:00:09 SDS - ServiceID 2 REQ(-i--) -> UPL(-i--), successfully uploaded 1, Elapsed Time 0.31, Upload Speed 2.4MB/s, File F:\Example\Temp\GRD_2002.zip

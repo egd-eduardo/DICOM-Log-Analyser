@@ -1,0 +1,16 @@
+INF 2026.12.13 00:00:34 GCS - Sending data to OrgID 7, Default site SYNSITE01, Sender GatewayID 3
+INF 2026.12.13 00:00:35 GCS - Successfully processed 2.25.318004271940365224016418306527-X-1.txt, elapsed time 0.12. GatewayUpload. [3] [7 Default Rule]: No gateway route
+INF 2026.12.13 00:00:36 GWH - Successfully received 'SYNPKG0001.zip', OrgID '7', isTempUpload:'False'
+INF 2026.12.13 08:01:10 USR - Going to validate user request TESTRIS from 192.0.2.50
+INF 2026.12.13 08:01:10 USR - User syn.user01 identified, Organisation Example Org, UserSlot syn.user01, Role Technologists
+INF 2026.12.13 08:01:11 USR - Successfully authenticated SYNTHETIC, USER (TESTRIS), SessionID 0a1b2c3d4e5f.
+INF 2026.12.13 08:01:12 CNM - Study Req:load PID:SYNPID0007 AccNumber'SYNACC0007' StudyOUID:
+INF 2026.12.13 08:01:13 CNM - VS Created (load), Pri , Elapsed Time 72ms, Loading successful, PID SYNPID0007, ANR 'SYNACC0007', SUID NA
+INF 2026.12.13 08:01:14 PLM - 1 / 4, TotalNumberOfStudies 3, AverageLoadingTime 1.2, StudyDBIDs 1001. Reached VM Threshold, not loading 2 studies
+WARNING 2026.12.13 08:02:00 HttpDispatchServer read exception: The underlying connection was closed: An unexpected error occurred on a receive.
+   at System.Threading.WaitHandle.InternalWaitOne(SafeHandle waitableSafeHandle, Int64 millisecondsTimeout, Boolean hasThreadAffinity, Boolean exitContext)
+   at System.Threading.WaitHandle.WaitOne(Int32 millisecondsTimeout, Boolean exitContext)
+EXCEPTION 2026.12.13 15:12:44 MSI - MSICommunicationManager::WaitForStateSessionCreated failed - reached timeout of 30000! PrimaryStudyDBID 1001, PrimaryStudyOUID 2.25.318004271940365224016418306527
+WARNING 2026.12.13 15:12:44 MCM - ProcessMessage Could not process message - MSI not ready - message skipped! SessionInfo PrimaryStudyDBID 1001
+WARNING 2026.12.13 15:12:45 PLM - (12) MSI could not load data! SessionId:44, PrimaryStudyDBID:1001
+INF 2026.12.13 15:13:00 DDL - Deleting temp download file C:\Example\TEMP\FTP\Downloads\gwfwd-1.zip, LastWriteTimeUtc 12/13/2026 14:00:00

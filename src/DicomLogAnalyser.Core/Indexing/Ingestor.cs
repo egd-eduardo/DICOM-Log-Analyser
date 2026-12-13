@@ -212,7 +212,7 @@ public sealed class Ingestor(IndexDatabase db, SourceRepository sources, TimePro
                 ClearFile(state.Id);
                 var fpLen = (int)Math.Min(size, FingerprintBytes);
                 SaveFileState(state.Id, null, size, mtime, fpLen, Fingerprint(stream, fpLen), 0, 1, "unrecognised",
-                    size == 0 ? "The file is empty." : "No line matched a supported log format (B3DWEB Gateway, DICOM Router) in the first lines of the file.");
+                    size == 0 ? "The file is empty." : "No line matched a supported log format (B3D services, DICOM Router, worklist provider) in the first lines of the file.");
                 return;
             }
         }
@@ -354,8 +354,9 @@ public sealed class Ingestor(IndexDatabase db, SourceRepository sources, TimePro
     /// </summary>
     /// <summary>
     /// Folder sources analyse only the chosen files (at most <see cref="FileSelection.MaxDays"/> days, see
-    /// <see cref="FileSelection"/>). Without a saved choice, the most recent days are chosen and saved. Files that are
-    /// no longer chosen are removed from the index; new files wait for the user's choice.
+    /// <see cref="FileSelection"/>). Without a saved choice, the newest file of every active log stream is chosen and
+    /// saved; with one, the newest files are added as logs roll over. Files that are no longer chosen are removed from
+    /// the index; older files appearing later wait for the user's choice.
     /// </summary>
     private Dictionary<string, FileInfo> ApplySelection(SourceDefinition source, TimeZoneInfo? tz, Dictionary<string, FileState> known,
         Dictionary<string, FileInfo> present, List<(string Old, string New)> renames, ScanSummary summary)
@@ -377,7 +378,9 @@ public sealed class Ingestor(IndexDatabase db, SourceRepository sources, TimePro
             // name stays chosen, so the file the application recreates under that name continues to be analysed.
             var renamed = selected.Concat(renames.Where(r => selected.Contains(r.Old, StringComparer.Ordinal)).Select(r => r.New))
                 .Distinct(StringComparer.Ordinal).ToList();
-            if (!renamed.SequenceEqual(selected, StringComparer.Ordinal))
+            // The newest file of every active stream is always analysed: a log that rolled over is followed.
+            renamed = FileSelection.Follow(renamed, present.Select(p => FileSelection.Candidate(source.Path, p.Value, zone)).ToList()).ToList();
+            if (!renamed.Order(StringComparer.Ordinal).SequenceEqual(selected.Order(StringComparer.Ordinal), StringComparer.Ordinal))
             {
                 sources.RenameSelected(source.Id, renamed);
                 selected = renamed;
