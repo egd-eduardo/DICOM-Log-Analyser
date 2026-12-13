@@ -81,7 +81,7 @@ public sealed class FreshSessionTests : IAsyncLifetime
         await Run(() => Coordinator.EnqueueScan("test", null));
         Sources.SetSelection(folder, ["g03.log"]);
         await Run(() => Coordinator.EnqueueScan("test", [folder]));
-        Assert.Equal(2, Events());
+        Assert.Equal(3, Events()); // g03, the newest file g07 (always analysed) and the bundle
         File.WriteAllText(Path.Combine(Paths.TempDirectory, "leftover.part"), "x");
 
         await Run(() => Coordinator.EnqueueFreshSession("test", new FreshSessionOptions()));
@@ -89,8 +89,8 @@ public sealed class FreshSessionTests : IAsyncLifetime
         var sources = Sources.List();
         var kept = Assert.Single(sources);
         Assert.Equal("Europe/Lisbon", kept.TimeZone);
-        Assert.Equal(["g03.log", "g04.log", "g05.log", "g06.log", "g07.log"], kept.SelectedFiles!.ToArray());
-        Assert.Equal(5, Events());
+        Assert.Equal(["g07.log"], kept.SelectedFiles!.ToArray());
+        Assert.Equal(1, Events());
         Assert.False(Directory.Exists(Path.GetDirectoryName(bundleDir)));
         Assert.Empty(Directory.EnumerateFileSystemEntries(Paths.TempDirectory));
         var audit = _app.Services.GetRequiredService<AuditLog>().Recent(100);

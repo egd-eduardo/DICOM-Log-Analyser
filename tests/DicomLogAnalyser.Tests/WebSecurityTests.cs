@@ -174,17 +174,19 @@ public sealed class WebSecurityTests : IAsyncLifetime
         var body = await list.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(5, body.GetProperty("maxDays").GetInt32());
         Assert.Equal(7, body.GetProperty("files").GetArrayLength());
-        Assert.Equal(5, body.GetProperty("files").EnumerateArray().Count(f => f.GetProperty("selected").GetBoolean()));
+        Assert.Equal(["g7.log"], body.GetProperty("files").EnumerateArray().Where(f => f.GetProperty("selected").GetBoolean()).Select(f => f.GetProperty("path").GetString()));
+        Assert.Equal(["g7.log"], body.GetProperty("files").EnumerateArray().Where(f => f.GetProperty("live").GetBoolean()).Select(f => f.GetProperty("path").GetString()));
 
-        using var tooMany = await Send(HttpMethod.Put, $"/api/sources/{id}/files", new { files = new[] { "g1.log", "g6.log" } });
+        // The newest file (g7) is always part of the choice, so g1 with it spans 7 days.
+        using var tooMany = await Send(HttpMethod.Put, $"/api/sources/{id}/files", new { files = new[] { "g1.log" } });
         Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
-        Assert.Contains("6 calendar days", await tooMany.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Contains("7 calendar days", await tooMany.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         using var outside = await Send(HttpMethod.Put, $"/api/sources/{id}/files", new { files = new[] { "../../etc/passwd" } });
         Assert.Equal(HttpStatusCode.BadRequest, outside.StatusCode);
-        using var ok = await Send(HttpMethod.Put, $"/api/sources/{id}/files", new { files = new[] { "g1.log", "g5.log" } });
+        using var ok = await Send(HttpMethod.Put, $"/api/sources/{id}/files", new { files = new[] { "g3.log", "g5.log" } });
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         var saved = _app.Services.GetRequiredService<DicomLogAnalyser.Core.Sources.SourceRepository>().Get(id)!;
-        Assert.Equal(["g1.log", "g5.log"], saved.SelectedFiles!.ToArray());
+        Assert.Equal(["g3.log", "g5.log", "g7.log"], saved.SelectedFiles!.ToArray());
     }
 
     [Fact]

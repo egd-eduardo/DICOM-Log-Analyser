@@ -12,6 +12,9 @@ public sealed record SearchRequest
     public EventLevel? MinLevel { get; init; }
     public IReadOnlyList<long>? SourceIds { get; init; }
     public string? Category { get; init; }
+
+    /// <summary>Only the events of one known issue (see <see cref="IssueService.Catalogue"/>).</summary>
+    public string? Issue { get; init; }
     public long? FromMs { get; init; }
     public long? ToMs { get; init; }
     public bool ExceptionsOnly { get; init; }
@@ -252,6 +255,12 @@ public sealed class SearchService(IndexDatabase db)
             }
 
             sb.Append(" AND e.source_id IN (").Append(string.Join(',', names)).Append(')');
+        }
+
+        if (IssueService.Find(q.Issue) is { } issue)
+        {
+            sb.Append(" AND e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH $issue)");
+            args.Add(("$issue", IssueService.MatchExpression(issue)));
         }
 
         if (!string.IsNullOrEmpty(q.Category))

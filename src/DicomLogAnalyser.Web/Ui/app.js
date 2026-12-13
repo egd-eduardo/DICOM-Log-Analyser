@@ -234,7 +234,7 @@ const when = (iso) => (iso ? iso.replace('T', ' ').slice(0, 19) + ' UTC' : 'neve
 
 const loaders = /** @type {Record<string, () => Promise<void>>} */ ({
   overview: loadOverview,
-  search: async () => { await Promise.all([loadSources(), loadCategories(), loadEquipment()]); $('q').focus(); },
+  search: async () => { await Promise.all([loadSources(), loadCategories(), loadEquipment(), api('/api/issues').then((r) => fillIssueFilter(r.checked))]); $('q').focus(); },
   live: openLive,
   exam: async () => { await loadExamLanguages(); $('ex-q').focus(); },
   worklist: loadWorklist,
@@ -253,6 +253,82 @@ function showTab(name) {
 }
 
 // ---------- Overview ----------
+
+// ---------- Known issues (Overview) ----------
+
+/** @param {number} seconds */
+function everyText(seconds) {
+  if (seconds < 1.5) return 'about every second';
+  if (seconds < 90) return `about every ${Math.round(seconds)} seconds`;
+  if (seconds < 5400) return `about every ${Math.round(seconds / 60)} minutes`;
+  if (seconds < 172800) return `about every ${Math.round(seconds / 3600)} hours`;
+  return `about every ${Math.round(seconds / 86400)} days`;
+}
+
+/** Fills the Search tab's issue filter. @param {any[]} checked */
+function fillIssueFilter(checked) {
+  const sel = $('f-issue');
+  const keep = sel.value;
+  sel.replaceChildren(new Option('Any', ''));
+  for (const c of checked) sel.append(new Option(c.title, c.id));
+  sel.value = keep;
+}
+
+async function loadIssues() {
+  const r = await api('/api/issues');
+  fillIssueFilter(r.checked);
+  const list = $('iss-list');
+  list.replaceChildren();
+  const cat = $('iss-catalogue');
+  cat.replaceChildren(...r.checked.map((/** @type {any} */ c) => el('li', '', `${c.title} (${c.severity})`)));
+  if (r.newestTs === null) { list.append(el('p', 'muted small', 'Nothing is indexed yet.')); return; }
+  if (!r.findings.length) {
+    const box = el('div', 'iss-none');
+    box.append(el('p', '', 'No known issue was found in the indexed logs.'));
+    box.append(el('p', 'muted small', 'Only the patterns listed under "What is checked" are looked for, so this does not prove that everything works. Logs that are not chosen for analysis are not included.'));
+    list.append(box);
+    return;
+  }
+  for (const f of r.findings) {
+    const card = el('article', 'iss-card ' + f.severity);
+    const head = el('div', 'iss-head');
+    head.append(el('span', 'iss-badge ' + f.severity, f.severity));
+    if (f.ongoing) head.append(el('span', 'iss-badge ongoing', 'still occurring'));
+    head.append(el('h3', '', f.title));
+    card.append(head);
+    const when = `${utc(f.firstTs).slice(0, 16)} to ${utc(f.lastTs).slice(0, 16)}`;
+    card.append(el('p', '', `${num(f.count)} line(s)${f.errors ? `, ${num(f.errors)} at error level` : ''}, ${when}` + (f.averageIntervalSeconds !== null ? `, ${everyText(f.averageIntervalSeconds)}` : '') + '.'));
+    if (f.where.length) {
+      const ul = el('ul', 'small');
+      for (const w of f.where) ul.append(el('li', 'file', w));
+      card.append(el('p', 'small muted', 'Found in:'), ul);
+    }
+    card.append(el('p', 'small', f.meaning));
+    const d = el('details');
+    d.append(el('summary', '', 'What to check'), el('p', 'small', f.whatToCheck));
+    card.append(d);
+    const row = el('div', 'row');
+    const show = el('button', 'ghost', 'Show events'); show.type = 'button';
+    show.addEventListener('click', () => openIssue(f.id).catch((e) => notify(e.message)));
+    const latest = el('button', 'ghost', 'Latest occurrence'); latest.type = 'button';
+    latest.addEventListener('click', () => { highlightRegex = null; openEvent(f.latestEventId).catch((e) => notify(e.message)); });
+    row.append(show, latest);
+    card.append(row);
+    list.append(card);
+  }
+}
+
+/** Opens the events of one known issue in Search, newest first. @param {string} id */
+async function openIssue(id) {
+  await Promise.all([loadSources(), loadCategories(), loadEquipment()]);
+  $('q').value = '';
+  setCategory('');
+  for (const f of ['f-level', 'f-source', 'f-aet', 'f-from', 'f-to']) $(f).value = '';
+  $('f-order').value = 'newest';
+  $('f-issue').value = id;
+  showTab('search');
+  await runSearch(false);
+}
 
 async function loadOverview() {
   const ov = await api('/api/overview');
@@ -295,6 +371,7 @@ async function loadOverview() {
   for (const s of ov.sources) actSel.append(new Option(s.label + (s.kind === 'bundle' ? ' (bundle)' : ''), String(s.id)));
   actSel.value = ov.sources.some((/** @type {any} */ s) => String(s.id) === actKeep) ? actKeep : '';
   loadEquipment().then(loadActivity).catch((e) => notify(e.message));
+  loadIssues().catch((e) => notify(e.message));
 
   fillTable('ov-sources', ov.sources, (s) => [
     s.label + (s.kind === 'bundle' ? ' (bundle)' : ''),
@@ -631,6 +708,7 @@ async function openActivitySlot(startMs, size) {
   $('q').value = '';
   setCategory('');
   $('f-level').value = '';
+  $('f-issue').value = '';
   $('f-source').value = $('act-source').value;
   $('f-from').value = new Date(startMs).toISOString().slice(0, 19);
   $('f-to').value = new Date(startMs + size - 1000).toISOString().slice(0, 19);
@@ -666,6 +744,7 @@ function searchParams() {
   if ($('f-source').value) p.set('sources', $('f-source').value);
   if ($('f-category').value) p.set('category', $('f-category').value);
   if ($('f-aet').value) p.set('aet', $('f-aet').value);
+  if ($('f-issue').value) p.set('issue', $('f-issue').value);
   if ($('f-from').value) p.set('from', $('f-from').value + 'Z');
   if ($('f-to').value) p.set('to', $('f-to').value + 'Z');
   if ($('f-exc').checked) p.set('exceptions', '1');
@@ -1220,9 +1299,11 @@ async function openChooser(id, label) {
   const data = await api('/api/sources/' + id + '/files');
   chooser = { id, maxDays: data.maxDays, files: data.files };
   $('ch-title').textContent = 'Files analysed for "' + label + '"';
-  $('ch-help').textContent = `Tick the files to analyse. Their last-modified dates (time zone ${data.timeZone}) must lie within ${data.maxDays} consecutive days. `
-    + 'Chosen files are read completely; unticking a file removes its events from the index. New files are not analysed until you tick them.'
-    + (data.selectionSaved ? '' : ' The latest days are pre-selected.') + (data.truncated ? ' Only the newest files are listed.' : '');
+  $('ch-help').textContent = 'The newest file of each log (the one being written now, in every subfolder that was written to in the last '
+    + `${data.maxDays} days) is always analysed and is chosen again every time the analyser starts; a log that rolls over to a new file is followed automatically. `
+    + `Tick older files to analyse them too, until the next start. All chosen files' last-modified dates (time zone ${data.timeZone}) must lie within ${data.maxDays} consecutive days. `
+    + 'Chosen files are read completely; unticking a file removes its events from the index. Use Find in files on the Search tab to look in older files without indexing them.'
+    + (data.truncated ? ' Only the newest files are listed.' : '');
   const tbody = $('ch-table').querySelector('tbody');
   tbody.replaceChildren();
   if (!data.files.length) {
@@ -1232,6 +1313,7 @@ async function openChooser(id, label) {
     const tr = el('tr');
     const box = el('input'); box.type = 'checkbox'; box.checked = f.selected; box.dataset.index = String(i);
     box.setAttribute('aria-label', 'Analyse ' + f.path);
+    if (f.live) { box.disabled = true; box.title = 'The newest file of this log is always analysed.'; }
     box.addEventListener('change', () => { f.selected = box.checked; updateChooser(); });
     const tdBox = el('td'); tdBox.append(box);
     const status = el('td', f.selected ? 'ok-text' : f.isNew ? 'warn-text' : 'muted', '');
@@ -1258,15 +1340,14 @@ function updateChooser() {
   $('ch-table').querySelectorAll('tbody tr').forEach((/** @type {any} */ tr, /** @type {number} */ i) => {
     const f = chooser?.files[i]; const cell = tr.querySelector('[data-role=status]');
     if (!f || !cell) return;
-    cell.textContent = f.selected ? 'chosen' : f.isNew ? 'new, not chosen' : 'not chosen';
+    cell.textContent = f.live ? 'newest, always analysed' : f.selected ? 'chosen until the next start' : f.isNew ? 'new, not chosen' : 'not chosen';
     cell.className = f.selected ? 'ok-text' : f.isNew ? 'warn-text' : 'muted';
   });
 }
 
 function chooseLatest() {
   if (!chooser || !chooser.files.length) return;
-  const newest = Math.max(...chooser.files.map((f) => dayNumber(f.modifiedDate)));
-  for (const f of chooser.files) f.selected = dayNumber(f.modifiedDate) > newest - chooser.maxDays;
+  for (const f of chooser.files) f.selected = !!f.live;
   $('ch-table').querySelectorAll('tbody input[type=checkbox]').forEach((/** @type {any} */ b) => { b.checked = chooser?.files[Number(b.dataset.index)].selected; });
   updateChooser();
 }
@@ -1726,7 +1807,7 @@ async function start() {
         const label = $('s-label').value;
         const r = await api('/api/sources', { method: 'POST', body: JSON.stringify(sourceBody()) });
         renderValidation(r.validation);
-        notify('Folder added with the files of its latest 5 days; the first scan has started. Check the file choice below. To add another folder, fill in the form again.', true);
+        notify('Folder added with the newest file of each log; the first scan has started. Check the file choice below. To add another folder, fill in the form again.', true);
         resetSourceForm();
         await openChooser(r.id, label).catch(() => {});
       }

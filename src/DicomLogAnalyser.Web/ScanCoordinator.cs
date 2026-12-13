@@ -139,6 +139,32 @@ public sealed class ScanCoordinator(
         await periodic.ConfigureAwait(false);
     }
 
+    /// <summary>The start-up file choice is made before the application accepts requests.</summary>
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        QueueStartupSelection();
+        return base.StartAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// At every start, each enabled folder goes back to its default choice (the newest file of every active log stream,
+    /// the logs being written now) and is scanned. Older files a user added in the previous run are no longer analysed.
+    /// </summary>
+    private void QueueStartupSelection()
+    {
+        try
+        {
+            var folders = sources.List().Where(x => x.Enabled && x.Kind == SourceKinds.Folder).Select(x => x.Id).ToList();
+            if (folders.Count == 0) return;
+            foreach (var id in folders) sources.ClearSelection(id);
+            EnqueueScan("startup", folders);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            logger.LogWarning("Start-up file choice skipped: {Type}.", SafeError.Describe(ex));
+        }
+    }
+
     private async Task SchedulePeriodic(PeriodicTimer timer, CancellationToken ct)
     {
         try

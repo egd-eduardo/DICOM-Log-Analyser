@@ -127,6 +127,17 @@ public sealed class SourceRepository(IndexDatabase db, TimeProvider time)
         db.MarkChanged();
     }
 
+    /// <summary>Forgets a folder's file choice (keeping its scan state), so the next scan makes the default choice again.</summary>
+    public void ClearSelection(long id)
+    {
+        using var c = db.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE sources SET selected_files=NULL, selection_utc=NULL, selection_seen=NULL, new_files=0 WHERE id=$id AND kind='folder'";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+        db.MarkChanged();
+    }
+
     /// <summary>Follows a selected file that log rotation renamed, without changing the selection time.</summary>
     public void RenameSelected(long id, IReadOnlyList<string> files)
     {
