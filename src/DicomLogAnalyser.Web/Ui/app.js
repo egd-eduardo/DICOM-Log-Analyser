@@ -238,6 +238,7 @@ const loaders = /** @type {Record<string, () => Promise<void>>} */ ({
   live: openLive,
   exam: async () => { await loadExamLanguages(); $('ex-q').focus(); },
   worklist: loadWorklist,
+  transfers: loadTransfers,
   sources: loadSources,
   import: loadSources,
   maintenance: loadMaintenance,
@@ -253,6 +254,57 @@ function showTab(name) {
 }
 
 // ---------- Overview ----------
+
+// ---------- Transfer speeds ----------
+
+/** @param {number | null | undefined} v @param {string} unit */
+const per = (v, unit) => (v === null || v === undefined ? '—' : `${Number(v).toLocaleString('en-GB', { maximumFractionDigits: 1 })} ${unit}`);
+/** @param {number | null | undefined} s */
+function dur(s) {
+  if (s === null || s === undefined) return '—';
+  if (s < 120) return `${Math.round(s)} s`;
+  if (s < 7200) return `${Math.round(s / 60)} min`;
+  return `${(s / 3600).toLocaleString('en-GB', { maximumFractionDigits: 1 })} h`;
+}
+
+async function loadTransfers() {
+  const sel = $('tr-source');
+  if (sel.options.length <= 1) {
+    const sources = await api('/api/sources');
+    for (const s of sources) sel.append(new Option(s.label + (s.kind === 'bundle' ? ' (bundle)' : ''), String(s.id)));
+  }
+  const p = new URLSearchParams({ hours: $('tr-hours').value });
+  if (sel.value) p.set('sources', sel.value);
+  const r = await api('/api/transfers?' + p.toString());
+  $('tr-status').textContent = r.toTs === null
+    ? 'No gateway transfer lines (Receiving, upload job, Beg/End upload, C-STORE-RQ) are indexed for this period. Add the B3D Gateway log folder under Sources.'
+    : `${num(r.batches)} batch(es) from ${utc(r.fromTs).slice(0, 16)} to ${utc(r.toTs).slice(0, 16)} UTC (the newest transfer line).` + (r.truncated ? ' Only the first part of the period was analysed; choose a shorter period.' : '');
+  fillTable('tr-mod', r.modalities, (/** @type {any} */ m) => [
+    m.callingAe, m.modalities.join(', ') || '—', num(m.batches), num(m.images),
+    m.imagesPerSecond === null ? '—' : `${per(m.imagesPerSecond, 'images/s')} (slowest ${per(m.slowestImagesPerSecond, 'images/s')})`,
+    per(m.estimatedReceiveMbPerSecond, 'MB/s'),
+    m.uploadMbitPerSecond === null ? '—' : `${per(m.uploadMbitPerSecond, 'Mbit/s')} (slowest ${per(m.slowestUploadMbitPerSecond, 'Mbit/s')})`,
+    dur(m.averageQueueSeconds),
+    m.averageIntegrationSeconds === null ? '—' : `${dur(m.averageIntegrationSeconds)} average, ${dur(m.longestIntegrationSeconds)} longest`,
+    (m.uploadsFailed ? `${m.uploadsFailed} failed` : '') + (m.uploadsFailed && m.uploadsPending ? ', ' : '') + (m.uploadsPending ? `${m.uploadsPending} pending` : '') || 'none',
+  ]);
+  fillTable('tr-dest', r.destinations, (/** @type {any} */ d) => [
+    d.destinationAe, num(d.sends), num(d.files), per(d.filesPerSecond, 'files/s'), per(d.slowestFilesPerSecond, 'files/s'), d.failedFiles ? el('span', 'err-text', num(d.failedFiles)) : '0',
+  ]);
+  fillTable('tr-recent', r.recent, (/** @type {any} */ b) => {
+    const acc = b.accession ? el('a', '', b.accession) : '—';
+    if (b.accession) {
+      acc.href = '#';
+      acc.title = 'Exam history of this accession number';
+      acc.addEventListener('click', (/** @type {Event} */ ev) => { ev.preventDefault(); showTab('exam'); runExam(b.accession).catch((e) => notify(e.message)); });
+    }
+    const status = el('span', b.uploadStatus === 'failed' ? 'err-text' : b.uploadStatus === 'pending' ? 'warn-text' : 'ok-text', b.uploadStatus);
+    return [
+      utc(b.receivedTs).slice(0, 19), b.callingAe, b.modality || '—', acc, num(b.images), dur(b.receiveSeconds), per(b.imagesPerSecond, 'images/s'),
+      per(b.sizeMb, 'MB'), b.uploadSeconds === null ? '—' : `${dur(b.uploadSeconds)}, ${per(b.uploadMbitPerSecond, 'Mbit/s')}`, dur(b.integrationSeconds), status,
+    ];
+  });
+}
 
 // ---------- Known issues (Overview) ----------
 
@@ -1747,6 +1799,8 @@ async function start() {
   $('search-form').addEventListener('submit', (/** @type {Event} */ ev) => { ev.preventDefault(); runSearch(false).catch((e) => notify(e.message)); });
   $('more').addEventListener('click', () => runSearch(true).catch((e) => notify(e.message)));
   $('wl-hours').addEventListener('change', () => loadWorklist().catch((e) => notify(e.message)));
+  for (const id of ['tr-hours', 'tr-source']) $(id).addEventListener('change', () => loadTransfers().catch((e) => notify(e.message)));
+  $('tr-refresh').addEventListener('click', () => loadTransfers().catch((e) => notify(e.message)));
   $('wl-refresh').addEventListener('click', () => loadWorklist().catch((e) => notify(e.message)));
   $('wl-live').addEventListener('change', scheduleWorklist);
   // Pause periodic work while the page is not visible; catch up as soon as it is shown again.

@@ -134,6 +134,29 @@ public static class Endpoints
             return Results.Json(worklist.Analyse(ids.Count > 0 ? ids : null, hours));
         });
 
+        // Transfer speeds from B3D Gateway logs: modality to gateway (receiving), gateway upload (integration), C-STORE sends.
+        api.MapGet("/transfers", (HttpContext ctx, Core.Transfer.TransferAnalysis transfers) =>
+        {
+            var q = ctx.Request.Query;
+            int? hours = 24;
+            var hoursText = q["hours"].ToString();
+            if (hoursText == "all") hours = null;
+            else if (hoursText.Length > 0)
+            {
+                if (!int.TryParse(hoursText, NumberStyles.None, CultureInfo.InvariantCulture, out var h) || h is < 1 or > 24 * 366) return Bad("Invalid period.");
+                hours = h;
+            }
+
+            var ids = new List<long>();
+            foreach (var part in q["sources"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!long.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || ids.Count >= 100) return Bad("Invalid source list.");
+                ids.Add(id);
+            }
+
+            return Results.Json(transfers.Analyse(ids, hours));
+        });
+
         // Known issues (expired or untrusted certificates, refused connections, full disks...) found in the indexed logs.
         api.MapGet("/issues", (IssueService issues) => Results.Json(issues.Build()));
 

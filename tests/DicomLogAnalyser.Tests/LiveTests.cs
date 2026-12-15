@@ -171,6 +171,10 @@ public sealed class LiveHostTests : IAsyncLifetime
             Assert.Equal(JsonValueKind.Object, body.GetProperty("totals").ValueKind);
         }
 
+        using (var tr = await Get("/api/transfers?hours=168"))
+            Assert.Equal(JsonValueKind.Array, (await tr.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("modalities").ValueKind);
+        using (var badTr = await Get("/api/transfers?hours=0"))
+            Assert.Equal(HttpStatusCode.BadRequest, badTr.StatusCode);
         using (var iss = await Get("/api/issues"))
             Assert.Equal(JsonValueKind.Array, (await iss.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("checked").ValueKind);
         using (var known = await Get("/api/search?issue=tls-trust"))

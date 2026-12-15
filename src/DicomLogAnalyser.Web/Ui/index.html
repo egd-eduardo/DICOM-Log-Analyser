@@ -18,6 +18,7 @@
       <button data-tab="search">Search</button>
       <button data-tab="exam">Exam history</button>
       <button data-tab="worklist">Worklist</button>
+      <button data-tab="transfers">Transfers</button>
       <button data-tab="live">Live</button>
       <button data-tab="import">Import bundle</button>
       <button data-tab="maintenance">Maintenance</button>
@@ -137,6 +138,32 @@
       </div>
       <p id="wl-status" class="small muted" role="status"></p>
       <div id="wl-out"></div>
+    </section>
+
+    <section id="tab-transfers" class="panel hidden">
+      <h1>Transfer speeds</h1>
+      <p class="muted small">From the B3D Gateway logs: how fast each modality sends images to the gateway (receiving), how long the gateway waits before uploading them and how fast it uploads (integration), and how fast it forwards studies to DICOM destinations. One batch is the set of images the gateway uploads together; a study that receives new series later has several batches.</p>
+      <div class="live-controls">
+        <label>Period <select id="tr-hours"><option value="24" selected>Last 24 hours of the logs</option><option value="168">Last 7 days of the logs</option><option value="720">Last 30 days of the logs</option><option value="all">Everything indexed</option></select></label>
+        <label>Source <select id="tr-source"><option value="">All sources</option></select></label>
+        <button id="tr-refresh" type="button" class="ghost">Refresh</button>
+      </div>
+      <p id="tr-status" class="small muted" role="status"></p>
+      <h2>Modality to gateway, and upload</h2>
+      <div class="table-wrap"><table id="tr-mod"><thead><tr><th>Calling AE title</th><th>Modality</th><th>Batches</th><th>Images</th><th>Receiving speed</th><th>Receiving, estimated</th><th>Upload speed</th><th>Waiting before upload</th><th>Last image to upload done</th><th>Not uploaded</th></tr></thead><tbody></tbody></table></div>
+      <h2>Gateway to DICOM destinations</h2>
+      <div class="table-wrap"><table id="tr-dest"><thead><tr><th>Destination AE title</th><th>Sends</th><th>Files</th><th>Speed</th><th>Slowest send</th><th>Failed files</th></tr></thead><tbody></tbody></table></div>
+      <h2>Recent batches</h2>
+      <div class="table-wrap"><table id="tr-recent"><thead><tr><th>Last image received</th><th>Calling AE title</th><th>Modality</th><th>Accession</th><th>Images</th><th>Received in</th><th>Receiving speed</th><th>Size</th><th>Upload</th><th>Last image to upload done</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+      <details class="small"><summary>How these figures are worked out</summary>
+        <ul>
+          <li><strong>Receiving speed</strong> = images of the batch (from the gateway's "Adding upload job ... to be uploaded N") divided by the time the modality took to send them (the "Elapsed Time" of its associations in the "Receiving" lines). Averages are weighted: total images divided by total time.</li>
+          <li><strong>Receiving, estimated</strong> = the size the gateway later uploads for the same batch, divided by the receiving time. The receiving lines give no size, so this is an estimate (the uploaded size can differ from what the modality sent, for example after compression).</li>
+          <li><strong>Upload speed</strong> = as logged by the gateway ("uSpeed", megabits per second); the average is total megabytes times 8 divided by total upload time.</li>
+          <li><strong>Waiting before upload</strong> = from "Adding upload job" to "Beg upload". <strong>Last image to upload done</strong> = from the last "Receiving" line of the batch to its "End upload": the time until the study is available after the modality finished sending.</li>
+          <li><strong>Gateway to destinations</strong> = files and send time from the gateway's C-STORE lines ("Elapsed Time ... (SEND)").</li>
+        </ul>
+      </details>
     </section>
 
     <section id="tab-live" class="panel hidden">

@@ -59,6 +59,13 @@
   the usual one, different software under one title, invalid or generic default titles, a title suggesting another
   vendor than the reported software, and failed associations. With live indexing it refreshes every 10 seconds. Query
   keys and items need the provider's DEBUG logging; the provider's own outgoing queries are left out.
+* **Transfers** tab (B3D Gateway logs): per calling AE title (modality), the **receiving speed** from the modality to
+  the gateway in images per second (with the slowest batch), an estimate in MB/s, the gateway's **upload speed** in
+  Mbit/s, the time a batch **waits before upload**, and the time from the **last image received to the upload done**
+  (when the study becomes available); per DICOM destination, the gateway's **send speed** in files per second and failed
+  files; and the recent batches, each linking to its exam history. Images per batch come from the gateway's upload job
+  ("to be uploaded 987") and receiving times from its "Receiving" lines; those lines carry no size, so receiving MB/s is
+  estimated from the size uploaded for the same batch. Batches without an "End upload" line are shown as pending.
 * **Known issues** (Overview): problems recognised by their wording in any log, such as an **expired or untrusted
   SSL/TLS certificate**, a TLS handshake failure, refused or dropped connections, timeouts, a full disk, database
   errors, refused DICOM associations and B3D service problems (MSI not ready, image counts differing between disk and
