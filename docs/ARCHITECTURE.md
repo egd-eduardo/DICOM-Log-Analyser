@@ -138,6 +138,19 @@ volume, against about 3 times before) and the first scan slower; see the measure
   pre-filtered with escaped `LIKE`. `/api/search?aet=A` adds the AE title as one more required quoted term. AE titles
   are validated: printable, no backslash, comma or double quote.
 
+## Transfer speeds
+
+* `GET /api/transfers?hours=&sources=` (`TransferAnalysis`) reads, through the full-text index, the gateway's
+  "Receiving (n) ...", "Adding upload job", "Beg upload", "End upload" and "C-STORE-RQ ... (SEND)" lines of the period
+  (ending at the newest such line), in time order, at most 400 000 lines.
+* An association is identified by Study Instance UID, calling AE title, port and start time; its duration is its largest
+  "Elapsed Time". An upload job becomes a batch with its image count ("to be uploaded N") and claims the study's
+  associations not yet claimed; "Beg upload (N)" and "End upload (N)" are matched to the oldest waiting batch of the same
+  study and count. Decimal commas are accepted.
+* Per batch: images per second = N / receiving seconds; estimated MB/s = uploaded size / receiving seconds; upload
+  speed as logged (uSpeed, Mbit/s) or size x 8 / uTime; waiting = Beg upload - upload job; last image to upload done =
+  End upload - last Receiving line. Per calling AE title the averages are weighted (totals divided by totals).
+
 ## Known issues
 
 * `IssueService.Catalogue` lists each issue with its phrases, severity, meaning and what to check. `GET /api/issues`
