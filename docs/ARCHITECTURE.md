@@ -151,6 +151,25 @@ volume, against about 3 times before) and the first scan slower; see the measure
   speed as logged (uSpeed, Mbit/s) or size x 8 / uTime; waiting = Beg upload - upload job; last image to upload done =
   End upload - last Receiving line. Per calling AE title the averages are weighted (totals divided by totals).
 
+## Upload links and combined throughput
+
+* `upload_links` (schema version 4) stores a link capacity per source and gateway folder (the folder of the file holding
+  the upload lines); `UploadLinks.DefaultMbps` (100) applies otherwise. `PUT /api/transfers/links` (administrators,
+  audited) sets or removes one.
+* Link use = an upload's Mbit/s divided by its gateway's link; below `LowLinkUsePercent` (30) an upload counts as low.
+  Hours of the day use the time each upload ended, converted to the source's time zone.
+* Combined throughput: each completed upload covers [End upload - uTime, End upload] at its Mbit/s; the megabits are
+  added per minute across all gateways (with the number of uploads in each minute), then grouped into at most 100 slots
+  showing the average and the busiest minute.
+
+## Deleting a source
+
+`ScanCoordinator.EnqueueDelete` marks the source as being deleted (it disappears from `/api/sources`, and queued scans
+of it are skipped), cancels the running step and puts the deletion in an urgent queue that the worker empties before
+its next item (a wake-up item rouses an idle worker). After the rows are deleted, the full-text index is cleared
+(`delete-all`, when no event remains) or merged (`optimize`), so deleted entries do not stay in its segments, and the
+database is compacted.
+
 ## Known issues
 
 * `IssueService.Catalogue` lists each issue with its phrases, severity, meaning and what to check. `GET /api/issues`

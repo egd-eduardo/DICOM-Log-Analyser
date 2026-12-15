@@ -36,6 +36,15 @@ public sealed class ScanCoordinator(
 
     private sealed record DeleteWork(string Actor, long SourceId) : WorkItem(Actor);
 
+    /// <summary>Wakes an idle queue so that urgent work (a deletion) starts at once; does nothing itself.</summary>
+    private sealed record WakeWork() : WorkItem("system");
+
+    /// <summary>Deletions run before any other queued work, as soon as the current step has stopped.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<DeleteWork> _urgent = new();
+
+    /// <summary>Sources being deleted: hidden from the source list, and queued scans of them are skipped.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _deleting = new();
+
     private sealed record PurgeWork(string Actor) : WorkItem(Actor);
 
     private sealed record ReindexWork(string Actor, long SourceId) : WorkItem(Actor);
@@ -73,7 +82,23 @@ public sealed class ScanCoordinator(
         return false;
     }
 
-    public bool EnqueueDelete(string actor, long sourceId) => Enqueue(new DeleteWork(actor, sourceId));
+    /// <summary>
+    /// Deletes a source ahead of every other queued item: the running step is cancelled (a cancelled scan continues where
+    /// it stopped next time), queued scans of the source are skipped, and the source is hidden from the list at once.
+    /// </summary>
+    public bool EnqueueDelete(string actor, long sourceId)
+    {
+        if (!_deleting.TryAdd(sourceId, 0)) return true;
+        Interlocked.Increment(ref _queued);
+        _urgent.Enqueue(new DeleteWork(actor, sourceId));
+        CancelCurrent();
+        // When the queue is full the loop is busy and takes urgent work before its next item anyway.
+        _queue.Writer.TryWrite(new WakeWork());
+        return true;
+    }
+
+    /// <summary>Whether a deletion of this source is waiting or running.</summary>
+    public bool IsDeleting(long sourceId) => _deleting.ContainsKey(sourceId);
 
     public bool EnqueuePurge(string actor) => Enqueue(new PurgeWork(actor));
 
@@ -101,42 +126,55 @@ public sealed class ScanCoordinator(
         var periodic = timer is null ? Task.CompletedTask : SchedulePeriodic(timer, stoppingToken);
         await foreach (var item in _queue.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
         {
+            while (_urgent.TryDequeue(out var urgent))
+            {
+                Interlocked.Decrement(ref _queued);
+                await Run(urgent, stoppingToken).ConfigureAwait(false);
+            }
+
+            if (item is WakeWork) continue;
             Interlocked.Decrement(ref _queued);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            lock (_lock) _current = cts;
-            try
-            {
-                // A dedicated thread at background priority: scanning and index writes give way to other programs.
-                var token = cts.Token;
-                await Task.Factory.StartNew(
-                    () =>
-                    {
-                        using var lowered = Platform.BackgroundPriority.Enter();
-                        Execute(item, token);
-                    },
-                    token,
-                    TaskCreationOptions.LongRunning,
-                    TaskScheduler.Default).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
-            {
-                Finish("Cancelled. Files already processed keep their indexed events; the next scan continues where this one stopped.");
-                audit.Write(item.Actor, "scan_cancelled");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                var reference = SafeError.NewReference();
-                logger.LogError("Background operation failed: {Type} (ref {Reference}).", SafeError.Describe(ex), reference);
-                Finish("Failed with an unexpected error (reference " + reference + ").");
-            }
-            finally
-            {
-                lock (_lock) _current = null;
-                Interlocked.Increment(ref _completed);
-            }
+            await Run(item, stoppingToken).ConfigureAwait(false);
         }
 
         await periodic.ConfigureAwait(false);
+    }
+
+    private async Task Run(WorkItem item, CancellationToken stoppingToken)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        lock (_lock) _current = cts;
+        try
+        {
+            // A dedicated thread at background priority: scanning and index writes give way to other programs.
+            var token = cts.Token;
+            await Task.Factory.StartNew(
+                () =>
+                {
+                    using var lowered = Platform.BackgroundPriority.Enter();
+                    Execute(item, token);
+                },
+                token,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+        {
+            Finish("Cancelled. Files already processed keep their indexed events; the next scan continues where this one stopped.");
+            audit.Write(item.Actor, "scan_cancelled");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var reference = SafeError.NewReference();
+            logger.LogError("Background operation failed: {Type} (ref {Reference}).", SafeError.Describe(ex), reference);
+            Finish("Failed with an unexpected error (reference " + reference + ").");
+        }
+        finally
+        {
+            lock (_lock) _current = null;
+            if (item is DeleteWork d) _deleting.TryRemove(d.SourceId, out _);
+            Interlocked.Increment(ref _completed);
+        }
     }
 
     /// <summary>The start-up file choice is made before the application accepts requests.</summary>
@@ -194,7 +232,18 @@ public sealed class ScanCoordinator(
 
                 sources.Delete(source.Id);
                 if (source.Kind == SourceKinds.Bundle) bundles.Delete(source.Path);
-                using (var c = db.Open()) IndexDatabase.Compact(c);
+                lock (_lock) _status = _status with { Operation = "Erasing the deleted events from the index" };
+                using (var c = db.Open())
+                {
+                    // The full-text index keeps deleted entries until it is rewritten: clear it (nothing left) or merge
+                    // it, so the deleted content is gone from the file, then compact the file.
+                    var remaining = IndexDatabase.Scalar<long>(c, "SELECT count(*) FROM events");
+                    IndexDatabase.Exec(c, remaining == 0
+                        ? "INSERT INTO events_fts(events_fts) VALUES('delete-all');"
+                        : "INSERT INTO events_fts(events_fts) VALUES('optimize');");
+                    IndexDatabase.Compact(c);
+                }
+
                 audit.Write(delete.Actor, source.Kind == SourceKinds.Bundle ? "bundle_deleted" : "source_deleted", new Dictionary<string, object?> { ["sourceId"] = source.Id });
                 Finish("Source and its indexed events deleted" + (source.Kind == SourceKinds.Bundle ? ", including the imported files." : "."));
                 break;
@@ -231,7 +280,7 @@ public sealed class ScanCoordinator(
         }
 
         Begin("Scanning");
-        var list = sources.List().Where(s => s.Enabled && (work.SourceIds is null || work.SourceIds.Contains(s.Id))).ToList();
+        var list = sources.List().Where(s => s.Enabled && !_deleting.ContainsKey(s.Id) && (work.SourceIds is null || work.SourceIds.Contains(s.Id))).ToList();
         var progress = new Progress(this);
         var outcomes = new List<string>();
         long totalEvents = 0;
@@ -315,7 +364,7 @@ public sealed class ScanCoordinator(
     {
         var id = work.SourceIds![0];
         _pendingLive.TryRemove(id, out _);
-        if (sources.Get(id) is not { Enabled: true } source) return;
+        if (_deleting.ContainsKey(id) || sources.Get(id) is not { Enabled: true } source) return;
         var previous = Status.LastOutcome;
         Begin(LiveOperation);
         var summary = ScanOne(source, new Progress(this), ct);

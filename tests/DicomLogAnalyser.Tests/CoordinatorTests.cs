@@ -75,6 +75,60 @@ public sealed class CoordinatorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_deletion_overtakes_queued_scans_and_erases_the_full_text_entries()
+    {
+        var keep = AddSource("keep", "b3dweb-gateway/Gateway.log");
+        var gone = AddSource("gone", "dicom-router/DicomRouter20261027.log");
+        Expect(1);
+        Coordinator.EnqueueScan("test", null);
+        await WaitIdle();
+        long Fts(SqliteConnection c) => IndexDatabase.Scalar<long>(c, "SELECT ifnull(sum(length(block)),0) FROM events_fts_data");
+        using (var c = _app.Services.GetRequiredService<IndexDatabase>().Open())
+            Assert.True(IndexDatabase.Scalar<long>(c, "SELECT count(*) FROM events WHERE source_id=$s", null, ("$s", gone)) > 0);
+
+        // A long scan runs and two more are queued; the deletion must not wait for them.
+        var started = new ManualResetEventSlim();
+        var scans = 0;
+        Coordinator.ScanOverride = (s, p, ct) =>
+        {
+            Interlocked.Increment(ref scans);
+            started.Set();
+            ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+            ct.ThrowIfCancellationRequested();
+            return Ingestor.Scan(s, p, ct);
+        };
+        Coordinator.EnqueueScan("test", [keep]);
+        Coordinator.EnqueueScan("test", [keep]);
+        Coordinator.EnqueueScan("test", [gone]);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+        Coordinator.ScanOverride = null;   // only the scan already running is slow
+
+        var deletedAfter = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(Coordinator.EnqueueDelete("test", gone));
+        Assert.True(Coordinator.IsDeleting(gone));
+        for (var i = 0; i < 200 && Sources.Get(gone) is not null; i++) await Task.Delay(25);
+        Assert.Null(Sources.Get(gone));
+        Assert.True(deletedAfter.Elapsed < TimeSpan.FromSeconds(10), $"took {deletedAfter.Elapsed}");
+
+        // The queued scan of the deleted source is skipped; the other source's scans continue afterwards.
+        Expect(0);
+        await WaitIdle();
+        Assert.False(Coordinator.IsDeleting(gone));
+        using (var c = _app.Services.GetRequiredService<IndexDatabase>().Open())
+        {
+            Assert.Equal(0, IndexDatabase.Scalar<long>(c, "SELECT count(*) FROM events WHERE source_id=$s", null, ("$s", gone)));
+            var before = Fts(c);
+
+            // Deleting the last source leaves an empty full-text index, not one holding the deleted entries.
+            Expect(1);
+            Coordinator.EnqueueDelete("test", keep);
+            await WaitIdle();
+            Assert.Equal(0, IndexDatabase.Scalar<long>(c, "SELECT count(*) FROM events"));
+            Assert.True(Fts(c) < before / 4 + 1024, $"full-text data {Fts(c)} bytes after deleting everything (was {before})");
+        }
+    }
+
+    [Fact]
     public async Task A_transient_lock_is_retried_once()
     {
         var id = AddSource("busy", "dicom-router/DicomRouter20261027.log");

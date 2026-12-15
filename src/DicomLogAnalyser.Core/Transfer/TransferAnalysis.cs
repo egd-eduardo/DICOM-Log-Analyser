@@ -28,7 +28,10 @@ public sealed record TransferBatch(
     double? CompressSeconds,
     double? QueueSeconds,
     double? IntegrationSeconds,
-    string UploadStatus);
+    string UploadStatus,
+    string Gateway,
+    int LinkMbps,
+    double? LinkUsePercent);
 
 /// <summary>Receiving and upload figures of one calling AE title (one modality, or several sharing a title).</summary>
 public sealed record ModalityThroughput(
@@ -52,6 +55,43 @@ public sealed record ModalityThroughput(
 /// <summary>C-STORE sends from the gateway to one destination AE title.</summary>
 public sealed record DestinationThroughput(string DestinationAe, int Sends, long Files, double SendSeconds, double? FilesPerSecond, double? SlowestFilesPerSecond, long FailedFiles);
 
+/// <summary>
+/// Uploads of one gateway (a gateway folder of a source, such as <c>Gateway/Litoral</c>) compared with the capacity of
+/// the link it uploads through.
+/// </summary>
+public sealed record GatewayThroughput(
+    long SourceId,
+    string Folder,
+    string Gateway,
+    int LinkMbps,
+    bool LinkSet,
+    int Uploads,
+    double UploadMb,
+    double? UploadMbitPerSecond,
+    double? LinkUsePercent,
+    int LowUploads,
+    double? FastestMbitPerSecond);
+
+/// <summary>Uploads that ended during one hour of the day (in each source's time zone), all days of the period together.</summary>
+public sealed record HourlyUpload(int Hour, int Uploads, double? UploadMbitPerSecond, double? LinkUsePercent);
+
+/// <summary>One time slot of the combined upload throughput of all gateways.</summary>
+public sealed record CombinedSlot(long StartMs, double AverageMbitPerSecond, double PeakMbitPerSecond, int MostAtOnce);
+
+/// <summary>
+/// The upload throughput of all gateways together, minute by minute: what the shared path to the data centre and the
+/// cloud carries at once. Each upload contributes its size spread over its upload time.
+/// </summary>
+public sealed record CombinedThroughput(
+    long SlotMs,
+    IReadOnlyList<CombinedSlot> Slots,
+    double PeakMbitPerSecond,
+    long? PeakTs,
+    int PeakUploadsAtOnce,
+    int MostUploadsAtOnce,
+    int TotalLinkMbps,
+    bool LocalTimes);
+
 public sealed record TransferReport(
     long? FromTs,
     long? ToTs,
@@ -60,7 +100,12 @@ public sealed record TransferReport(
     IReadOnlyList<TransferBatch> Recent,
     int Batches,
     bool Truncated,
-    double Seconds);
+    double Seconds,
+    IReadOnlyList<GatewayThroughput> Gateways,
+    IReadOnlyList<HourlyUpload> Hours,
+    CombinedThroughput? Combined,
+    int LowLinkUsePercent,
+    int DefaultLinkMbps);
 
 /// <summary>
 /// Transfer speeds from B3D Gateway logs: how fast each modality sends images to the gateway, how fast and how soon the
@@ -71,6 +116,11 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
 {
     public const int MaxEvents = 400_000;
     public const int MaxRecent = 200;
+
+    /// <summary>Uploads using less than this share of their link are pointed out.</summary>
+    public const int LowLinkUsePercent = 30;
+
+    public const int MaxCombinedSlots = 100;
 
     [GeneratedRegex(@"\bReceiving \(\d+\) \.\.\..*?\bMod (?<mod>[A-Z][A-Z0-9]{0,9}), (?<aet>[^\s,]{1,16}) (?<ip>\d{1,3}(?:\.\d{1,3}){3}):(?<port>\d{1,5}) -> .*?Elapsed Time (?<el>\d+(?:[.,]\d+)?)s, StUID (?<st>\d+(?:\.\d+)+),.*?(?<start>\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}) - ", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, 250)]
     private static partial Regex Receiving();
@@ -107,6 +157,10 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
         public required long Ts { get; init; }
         public required long EventId { get; init; }
         public required string Source { get; init; }
+        public required long SourceId { get; init; }
+        public required string Folder { get; init; }
+        public bool EndUtcKnown { get; set; }
+        public TimeZoneInfo? Zone { get; set; }
         public required string Aet { get; init; }
         public required string StudyUid { get; init; }
         public string? Accession { get; init; }
@@ -143,7 +197,7 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
             newest = cmd.ExecuteScalar() is long l ? l : null;
         }
 
-        if (newest is null) return new TransferReport(null, null, [], [], [], 0, false, clock.Elapsed.TotalSeconds);
+        if (newest is null) return new TransferReport(null, null, [], [], [], 0, false, clock.Elapsed.TotalSeconds, [], [], null, LowLinkUsePercent, UploadLinks.DefaultMbps);
         long? from = hours is { } h ? newest.Value - (h * 3_600_000L) : null;
 
         var sessions = new Dictionary<string, Session>(StringComparer.Ordinal);
@@ -151,9 +205,10 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
         var sends = new Dictionary<string, (int Sends, long Files, double Seconds, double? Slowest, long Failed)>(StringComparer.OrdinalIgnoreCase);
         var truncated = false;
         long? firstTs = null;
+        var zones = new Dictionary<long, TimeZoneInfo?>();
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = "SELECT e.sort_ts, e.id, e.message, s.label FROM events e JOIN sources s ON s.id = e.source_id " +
+            cmd.CommandText = "SELECT e.sort_ts, e.id, e.message, s.label, e.source_id, f.rel_path, e.utc_known, s.time_zone FROM events e JOIN sources s ON s.id = e.source_id JOIN files f ON f.id = e.file_id " +
                 "WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH $m)" + filter + (from is null ? "" : " AND e.sort_ts >= $from") +
                 " ORDER BY e.sort_ts, e.id LIMIT " + (MaxEvents + 1).ToString(CultureInfo.InvariantCulture);
             cmd.Parameters.AddWithValue("$m", Match);
@@ -173,7 +228,11 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
                 firstTs ??= ts;
                 try
                 {
-                    Read(ts, r.GetInt64(1), r.GetString(2), r.GetString(3), sessions, batches, sends);
+                    var sourceId = r.GetInt64(4);
+                    if (!zones.TryGetValue(sourceId, out var zone)) zones[sourceId] = zone = Ingestor.ResolveTimeZone(r.IsDBNull(7) ? null : r.GetString(7));
+                    var rel = r.GetString(5);
+                    var line = new Line(ts, r.GetInt64(1), r.GetString(3), sourceId, rel.LastIndexOf('/') is var i and > 0 ? rel[..i] : "", r.GetInt64(6) != 0, zone);
+                    Read(line, r.GetString(2), sessions, batches, sends);
                 }
                 catch (RegexMatchTimeoutException)
                 {
@@ -182,18 +241,110 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
             }
         }
 
-        var recent = batches.OrderByDescending(b => b.Ts).Take(MaxRecent).Select(ToRecord).ToList();
+        var links = new UploadLinks(db).All();
+        int Link(Batch b) => links.TryGetValue((b.SourceId, b.Folder), out var m) ? m : UploadLinks.DefaultMbps;
+        var recent = batches.OrderByDescending(b => b.Ts).Take(MaxRecent).Select(b => ToRecord(b, Link(b))).ToList();
         var modalities = batches.GroupBy(b => b.Aet, StringComparer.OrdinalIgnoreCase).Select(Summarise)
             .OrderBy(m => m.CallingAe, StringComparer.OrdinalIgnoreCase).ToList();
         var destinations = sends.Select(kv => new DestinationThroughput(kv.Key, kv.Value.Sends, kv.Value.Files, Math.Round(kv.Value.Seconds, 1),
                 kv.Value.Seconds > 0 ? Math.Round(kv.Value.Files / kv.Value.Seconds, 1) : null, kv.Value.Slowest is { } s ? Math.Round(s, 1) : null, kv.Value.Failed))
             .OrderBy(d => d.DestinationAe, StringComparer.OrdinalIgnoreCase).ToList();
-        return new TransferReport(firstTs, newest, modalities, destinations, recent, batches.Count, truncated, clock.Elapsed.TotalSeconds);
+        var uploaded = batches.Where(b => b.Status == "uploaded" && b.SizeMb > 0 && b.UploadSeconds > 0 && b.EndTs is not null).ToList();
+        var gateways = batches.GroupBy(b => (b.SourceId, b.Folder)).Select(g =>
+        {
+            var link = Link(g.First());
+            var up = g.Where(uploaded.Contains).ToList();
+            var mb = up.Sum(b => b.SizeMb!.Value);
+            var sec = up.Sum(b => b.UploadSeconds!.Value);
+            double? mbit = sec > 0 ? mb * 8 / sec : null;
+            return new GatewayThroughput(g.Key.SourceId, g.Key.Folder, Name(g.First()), link, links.ContainsKey(g.Key), up.Count, Math.Round(mb, 1),
+                mbit is { } x ? Math.Round(x, 1) : null, mbit is { } y ? Math.Round(100 * y / link, 0) : null,
+                up.Count(b => 100 * Rate(b) / link < LowLinkUsePercent), up.Count > 0 ? Math.Round(up.Max(Rate), 1) : null);
+        }).OrderBy(g => g.Gateway, StringComparer.OrdinalIgnoreCase).ToList();
+
+        // Hour of the day in which each upload ended, in its source's time zone (local wall-clock times are used as written).
+        var byHour = Enumerable.Range(0, 24).Select(hour =>
+        {
+            var up = uploaded.Where(b => LocalHour(b) == hour).ToList();
+            var mb = up.Sum(b => b.SizeMb!.Value);
+            var sec = up.Sum(b => b.UploadSeconds!.Value);
+            return new HourlyUpload(hour, up.Count, sec > 0 ? Math.Round(mb * 8 / sec, 1) : null,
+                up.Count > 0 ? Math.Round(up.Average(b => 100 * Rate(b) / Link(b)), 0) : null);
+        }).ToList();
+
+        var totalLink = batches.Select(b => (b.SourceId, b.Folder)).Distinct().Sum(k => links.TryGetValue(k, out var m) ? m : UploadLinks.DefaultMbps);
+        var combined = Combine(uploaded, totalLink);
+        return new TransferReport(firstTs, newest, modalities, destinations, recent, batches.Count, truncated, clock.Elapsed.TotalSeconds,
+            gateways, byHour, combined, LowLinkUsePercent, UploadLinks.DefaultMbps);
     }
 
-    private static void Read(long ts, long id, string message, string source, Dictionary<string, Session> sessions, List<Batch> batches,
+    private readonly record struct Line(long Ts, long Id, string Source, long SourceId, string Folder, bool UtcKnown, TimeZoneInfo? Zone);
+
+    private static string Name(Batch b) => b.Folder.Length == 0 ? b.Source : b.Source + ": " + b.Folder;
+
+    /// <summary>Upload speed of one batch in Mbit/s: as logged, or size x 8 / upload time.</summary>
+    private static double Rate(Batch b) => b.UploadMbit ?? (b.SizeMb!.Value * 8 / b.UploadSeconds!.Value);
+
+    private static int LocalHour(Batch b)
+    {
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(b.EndTs!.Value);
+        return b.EndUtcKnown && b.Zone is { } z ? TimeZoneInfo.ConvertTime(at, z).Hour : at.UtcDateTime.Hour;
+    }
+
+    /// <summary>
+    /// Spreads each upload's megabits evenly over its upload time (ending at its End upload line), sums all gateways per
+    /// minute, then groups minutes into at most <see cref="MaxCombinedSlots"/> slots (average and busiest minute).
+    /// </summary>
+    private static CombinedThroughput? Combine(List<Batch> uploaded, int totalLink)
+    {
+        if (uploaded.Count == 0) return null;
+        const long Minute = 60_000;
+        var spans = uploaded.Select(b => (End: b.EndTs!.Value, Start: b.EndTs!.Value - (long)(b.UploadSeconds!.Value * 1000), Mbit: Rate(b))).ToList();
+        var first = spans.Min(x => x.Start) / Minute;
+        var last = spans.Max(x => x.End) / Minute;
+        var minutes = (int)Math.Min(last - first + 1, 60L * 24 * 400);
+        var load = new double[minutes];
+        var count = new int[minutes];
+        foreach (var (end, start, mbit) in spans)
+        {
+            for (var m = start / Minute; m <= end / Minute; m++)
+            {
+                var i = m - first;
+                if (i < 0 || i >= minutes) continue;
+                var overlap = Math.Min(end, (m + 1) * Minute) - Math.Max(start, m * Minute);
+                if (overlap <= 0) continue;
+                load[i] += mbit * overlap / Minute;
+                count[i]++;
+            }
+        }
+
+        long[] sizes = [1, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080];
+        var slot = sizes.FirstOrDefault(sz => (minutes + sz - 1) / sz <= MaxCombinedSlots, sizes[^1]);
+        var slots = new List<CombinedSlot>();
+        for (var i = 0; i < minutes; i += (int)slot)
+        {
+            var n = (int)Math.Min(slot, minutes - i);
+            double sum = 0, peak = 0;
+            var most = 0;
+            for (var k = i; k < i + n; k++)
+            {
+                sum += load[k];
+                peak = Math.Max(peak, load[k]);
+                most = Math.Max(most, count[k]);
+            }
+
+            slots.Add(new CombinedSlot((first + i) * Minute, Math.Round(sum / n, 1), Math.Round(peak, 1), most));
+        }
+
+        var top = Array.IndexOf(load, load.Max());
+        return new CombinedThroughput(slot * Minute, slots, Math.Round(load[top], 1), (first + top) * Minute, count[top], count.Max(), totalLink,
+            uploaded.Any(b => !b.EndUtcKnown));
+    }
+
+    private static void Read(Line line, string message, Dictionary<string, Session> sessions, List<Batch> batches,
         Dictionary<string, (int Sends, long Files, double Seconds, double? Slowest, long Failed)> sends)
     {
+        var ts = line.Ts;
         if (message.Contains("Receiving (", StringComparison.Ordinal) && Receiving().Match(message) is { Success: true } rm)
         {
             // One association: same study, same calling AE and port, same start time. Elapsed Time grows with each line.
@@ -216,8 +367,10 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
             var batch = new Batch
             {
                 Ts = ts,
-                EventId = id,
-                Source = source,
+                EventId = line.Id,
+                Source = line.Source,
+                SourceId = line.SourceId,
+                Folder = line.Folder,
                 Aet = jm.Groups["aet"].Value,
                 StudyUid = study,
                 Accession = jm.Groups["anr"].Value.Length > 0 ? jm.Groups["anr"].Value : null,
@@ -250,6 +403,8 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
             var target = Pending(batches, em.Groups["st"].Value, em.Groups["n"].Value, b => b.EndTs is null);
             if (target is null) return;
             target.EndTs = ts;
+            target.EndUtcKnown = line.UtcKnown;
+            target.Zone = line.Zone;
             var rest = em.Groups["rest"].Value;
             target.Status = rest.Contains("successfully", StringComparison.OrdinalIgnoreCase) ? "uploaded" : "failed";
             if (UploadFigures().Match(rest) is { Success: true } fm)
@@ -294,7 +449,7 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
 
     private static double Number(string text) => double.Parse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture);
 
-    private static TransferBatch ToRecord(Batch b)
+    private static TransferBatch ToRecord(Batch b, int link)
     {
         double? ips = b.ReceiveSeconds > 0 ? Math.Round(b.Images / b.ReceiveSeconds.Value, 1) : null;
         double? estMb = b.ReceiveSeconds > 0 && b.SizeMb is { } mb ? Math.Round(mb / b.ReceiveSeconds.Value, 1) : null;
@@ -302,7 +457,8 @@ public sealed partial class TransferAnalysis(IndexDatabase db)
         double? integration = b.EndTs is { } end && b.ReceiveEndTs is { } rec ? Math.Max(0, (end - rec) / 1000.0) : null;
         return new TransferBatch(b.ReceiveEndTs ?? b.Ts, b.EndTs, b.EventId, b.Source, b.Aet, b.Modality, b.Accession, b.StudyUid, b.Images,
             b.ReceiveSeconds is { } rs ? Math.Round(rs, 1) : null, ips, b.SizeMb is { } s ? Math.Round(s, 1) : null, estMb,
-            b.UploadSeconds, b.UploadMbit is { } u ? Math.Round(u, 1) : null, b.CompressSeconds, queue, integration, b.Status);
+            b.UploadSeconds, b.UploadMbit is { } u ? Math.Round(u, 1) : null, b.CompressSeconds, queue, integration, b.Status,
+            Name(b), link, b.Status == "uploaded" && b.SizeMb > 0 && b.UploadSeconds > 0 ? Math.Round(100 * Rate(b) / link, 0) : null);
     }
 
     private static ModalityThroughput Summarise(IGrouping<string, Batch> g)
