@@ -460,6 +460,7 @@ public sealed class ServerModeTests : IAsyncLifetime
     [InlineData("GET", "/api/folders")]
     [InlineData("GET", "/api/maintenance/patterns.csv")]
     [InlineData("POST", "/api/maintenance/stop")]
+    [InlineData("PUT", "/api/transfers/links")]
     public async Task Viewers_cannot_change_export_or_administer(string method, string path)
     {
         await Start("127.0.0.1/32");

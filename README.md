@@ -66,6 +66,16 @@
   files; and the recent batches, each linking to its exam history. Images per batch come from the gateway's upload job
   ("to be uploaded 987") and receiving times from its "Receiving" lines; those lines carry no size, so receiving MB/s is
   estimated from the size uploaded for the same batch. Batches without an "End upload" line are shown as pending.
+  * **Upload links per gateway:** each gateway folder (for example `Gateway/Litoral`) is compared with the capacity of
+    the link it uploads through, **100 Mbps unless set otherwise** (administrators set it per gateway in the table, for
+    example 200 for a site with a 200 Mbps MPLS line). Shown: average upload, **use of the link** in %, and how many
+    uploads used less than 30 % of it. When most uploads of a site are low at all hours, the limit is not the site's
+    link but further on (data centre, ExpressRoute, cloud endpoint) or the gateway itself.
+  * **Upload speed by hour of day:** average use of the link per hour (each source's time zone); lower use at busy
+    hours points to a link shared with other traffic.
+  * **Combined upload throughput of all gateways:** every upload's size spread over its upload time and added up
+    minute by minute, with the busiest minute and the most uploads running at once: what the shared path to the data
+    centre and the cloud really carries, to compare with the capacity of the ExpressRoute circuit.
 * **Known issues** (Overview): problems recognised by their wording in any log, such as an **expired or untrusted
   SSL/TLS certificate**, a TLS handshake failure, refused or dropped connections, timeouts, a full disk, database
   errors, refused DICOM associations and B3D service problems (MSI not ready, image counts differing between disk and
@@ -443,6 +453,8 @@ index; that is not implemented in this version.
   temporary files, imported bundles (optional, on by default) and the analyser's in-memory state, then analyses the
   newest 5 days of each folder again. Folder sources keep their paths and time zones (optional); the activity record is
   kept unless you choose to clear it. Original log files are never touched.
+* **Deleting a source** hides it at once and runs ahead of any queued scan (a running scan is stopped and continues
+  later); its events are then erased, including from the full-text index, and the database is compacted.
 * **Retention.** Nothing expires automatically. Apply your retention policy with the deletion controls: delete a
   bundle or source (**Sources** / **Import bundle**), or delete the whole index (**Maintenance**). Deleting compacts the
   database. Remember that backups and CSV exports keep their own copies.

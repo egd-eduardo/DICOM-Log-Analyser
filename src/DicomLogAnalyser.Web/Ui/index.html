@@ -151,16 +151,27 @@
       <p id="tr-status" class="small muted" role="status"></p>
       <h2>Modality to gateway, and upload</h2>
       <div class="table-wrap"><table id="tr-mod"><thead><tr><th>Calling AE title</th><th>Modality</th><th>Batches</th><th>Images</th><th>Receiving speed</th><th>Receiving, estimated</th><th>Upload speed</th><th>Waiting before upload</th><th>Last image to upload done</th><th>Not uploaded</th></tr></thead><tbody></tbody></table></div>
+      <h2>Upload links per gateway</h2>
+      <p class="muted small">Each gateway folder is compared with the capacity of the network link it uploads through (for example the site's MPLS line). <span id="tr-link-default"></span> Uploads using less than <span id="tr-low"></span> % of their link are counted as low: when most uploads of a site are low at all hours, the limit is not the site's link but further on (data centre, ExpressRoute, cloud endpoint) or the gateway itself.</p>
+      <div class="table-wrap"><table id="tr-gw"><thead><tr><th>Gateway</th><th>Link</th><th>Uploads</th><th>Average upload</th><th>Use of link</th><th>Low uploads</th><th>Fastest upload</th></tr></thead><tbody></tbody></table></div>
+      <h2>Upload speed by hour of day</h2>
+      <p class="muted small">Average use of the link by uploads that ended in each hour (each source's time zone), all days of the period together. Lower use at busy hours points to a link shared with other traffic.</p>
+      <div id="tr-hourly" class="tr-chart" tabindex="0" aria-label="Upload link use by hour of day"></div>
+      <h2>Combined upload throughput of all gateways</h2>
+      <p class="muted small">All gateways' uploads added together, minute by minute: what the shared path to the data centre and the cloud carries at once. Each upload's size is spread over its upload time.</p>
+      <p id="tr-comb-summary" class="small"></p>
+      <div id="tr-combined" class="tr-chart" tabindex="0" aria-label="Combined upload throughput over time"></div>
       <h2>Gateway to DICOM destinations</h2>
       <div class="table-wrap"><table id="tr-dest"><thead><tr><th>Destination AE title</th><th>Sends</th><th>Files</th><th>Speed</th><th>Slowest send</th><th>Failed files</th></tr></thead><tbody></tbody></table></div>
       <h2>Recent batches</h2>
-      <div class="table-wrap"><table id="tr-recent"><thead><tr><th>Last image received</th><th>Calling AE title</th><th>Modality</th><th>Accession</th><th>Images</th><th>Received in</th><th>Receiving speed</th><th>Size</th><th>Upload</th><th>Last image to upload done</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap"><table id="tr-recent"><thead><tr><th>Last image received</th><th>Calling AE title</th><th>Modality</th><th>Accession</th><th>Images</th><th>Received in</th><th>Receiving speed</th><th>Size</th><th>Upload</th><th>Use of link</th><th>Last image to upload done</th><th>Status</th></tr></thead><tbody></tbody></table></div>
       <details class="small"><summary>How these figures are worked out</summary>
         <ul>
           <li><strong>Receiving speed</strong> = images of the batch (from the gateway's "Adding upload job ... to be uploaded N") divided by the time the modality took to send them (the "Elapsed Time" of its associations in the "Receiving" lines). Averages are weighted: total images divided by total time.</li>
           <li><strong>Receiving, estimated</strong> = the size the gateway later uploads for the same batch, divided by the receiving time. The receiving lines give no size, so this is an estimate (the uploaded size can differ from what the modality sent, for example after compression).</li>
           <li><strong>Upload speed</strong> = as logged by the gateway ("uSpeed", megabits per second); the average is total megabytes times 8 divided by total upload time.</li>
           <li><strong>Waiting before upload</strong> = from "Adding upload job" to "Beg upload". <strong>Last image to upload done</strong> = from the last "Receiving" line of the batch to its "End upload": the time until the study is available after the modality finished sending.</li>
+          <li><strong>Use of link</strong> = upload speed divided by the gateway's link capacity (set per gateway; 100 Mbps when not set). Several uploads running at once share the link, so each shows a lower speed than the line can carry: see the combined throughput.</li>
           <li><strong>Gateway to destinations</strong> = files and send time from the gateway's C-STORE lines ("Elapsed Time ... (SEND)").</li>
         </ul>
       </details>

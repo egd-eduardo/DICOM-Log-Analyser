@@ -75,7 +75,7 @@ public class QueryTests
         f.Db.Initialise();
         Assert.Equal(5, f.Search.Search(new SearchRequest { Text = "ACC000" }).MatchCount);
         using var check = f.Db.Open();
-        Assert.Equal(3L, IndexDatabase.Scalar<long>(check, "PRAGMA user_version"));
+        Assert.Equal((long)IndexDatabase.SchemaVersion, IndexDatabase.Scalar<long>(check, "PRAGMA user_version"));
     }
 
     [Fact]

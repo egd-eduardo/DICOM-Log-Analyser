@@ -25,6 +25,9 @@ public sealed record ConfirmInput(string? Confirm);
 
 public sealed record SelectionInput(IReadOnlyList<string>? Files);
 
+/// <summary>A gateway's upload link capacity in Mbit/s; null returns it to the default.</summary>
+public sealed record UploadLinkInput(long SourceId, string? Folder, int? Mbps);
+
 public sealed record FreshSessionInput(string? Confirm, bool? KeepFolderSources, bool? DeleteBundles, bool? ClearActivityRecord, bool? ScanAgain);
 
 public static class Endpoints
@@ -157,6 +160,18 @@ public static class Endpoints
             return Results.Json(transfers.Analyse(ids, hours));
         });
 
+        // Upload link capacity of one gateway (for the Transfers tab's link use); administrators only.
+        admin.MapPut("/transfers/links", (HttpContext ctx, UploadLinkInput input, SourceRepository repo, Core.Transfer.UploadLinks links, AuditLog audit) =>
+        {
+            if (repo.Get(input.SourceId) is null) return Results.NotFound(new { error = "not_found" });
+            var folder = input.Folder ?? "";
+            if (folder.Length > 400 || folder.Contains("..", StringComparison.Ordinal) || folder.Any(char.IsControl)) return Bad("Invalid gateway folder.");
+            if (input.Mbps is < 1 or > Core.Transfer.UploadLinks.MaxMbps) return Bad($"The link capacity must be between 1 and {Core.Transfer.UploadLinks.MaxMbps} Mbps.");
+            links.Set(input.SourceId, folder, input.Mbps);
+            audit.Write(SecurityMiddleware.CurrentSession(ctx).Identity, "upload_link_changed", new Dictionary<string, object?> { ["sourceId"] = input.SourceId, ["mbps"] = input.Mbps });
+            return Results.Json(new { sourceId = input.SourceId, folder, mbps = input.Mbps ?? Core.Transfer.UploadLinks.DefaultMbps, isDefault = input.Mbps is null });
+        });
+
         // Known issues (expired or untrusted certificates, refused connections, full disks...) found in the indexed logs.
         api.MapGet("/issues", (IssueService issues) => Results.Json(issues.Build()));
 
@@ -261,9 +276,14 @@ public static class Endpoints
         });
 
         // Viewers need the source list for filters, but not the folder paths behind it.
-        api.MapGet("/sources", (HttpContext ctx, SourceRepository repo) => SecurityMiddleware.CurrentSession(ctx).IsAdmin
-            ? Results.Json(repo.List())
-            : Results.Json(repo.List().Select(x => x with { Path = "", LastScanMessage = null, SelectedFiles = null })));
+        // Sources being deleted are hidden at once, although their deletion finishes in the background.
+        api.MapGet("/sources", (HttpContext ctx, SourceRepository repo, ScanCoordinator coordinator) =>
+        {
+            var list = repo.List().Where(x => !coordinator.IsDeleting(x.Id));
+            return SecurityMiddleware.CurrentSession(ctx).IsAdmin
+                ? Results.Json(list)
+                : Results.Json(list.Select(x => x with { Path = "", LastScanMessage = null, SelectedFiles = null }));
+        });
 
         // File chooser for folder sources: at most FileSelection.MaxDays calendar days of files per folder.
         admin.MapGet("/sources/{id:long}/files", (long id, SourceRepository repo) =>
@@ -415,11 +435,9 @@ public static class Endpoints
 
         admin.MapDelete("/sources/{id:long}", (HttpContext ctx, long id, SourceRepository repo, ScanCoordinator coordinator) =>
         {
-            if (repo.Get(id) is null) return Results.NotFound(new { error = "not_found" });
-            coordinator.CancelCurrent();
-            return coordinator.EnqueueDelete(SecurityMiddleware.CurrentSession(ctx).Identity, id)
-                ? Results.Accepted(value: new { queued = true })
-                : Results.Json(new { error = "busy" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (repo.Get(id) is null || coordinator.IsDeleting(id)) return Results.NotFound(new { error = "not_found" });
+            coordinator.EnqueueDelete(SecurityMiddleware.CurrentSession(ctx).Identity, id);
+            return Results.Accepted(value: new { queued = true });
         });
 
         admin.MapPost("/scan", (HttpContext ctx, ScanInput input, ScanCoordinator coordinator) =>

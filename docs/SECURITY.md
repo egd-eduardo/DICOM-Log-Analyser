@@ -105,6 +105,10 @@ no translation service or external image is used.
 * **Find in files:** `/api/find` reads only the same files as the live view (chosen files, bundle files), each resolved
   inside its source folder and refused when it is a link; files are opened read-only with sharing. The search text is
   neither logged nor audited; results go only to the requesting browser. Two concurrent searches at most, 60 seconds each.
+* **Deleting a source:** administrator-only, audited; the source is hidden at once and its deletion runs before any
+  queued scan. Its events, file state and (for bundles) imported files are removed; the full-text index is then cleared
+  or merged so its segments keep no entries of the deleted events, and the database is compacted (VACUUM, WAL
+  truncated). Measured: an index of 300 000 events (158 MB) went to 78 KB after deleting its only source.
 * **Fresh session:** administrator-only, explicitly confirmed; runs in the background queue (never during a scan),
   deletes events, file state, optional bundles and sources, temporary files and in-memory caches, then compacts the
   database (VACUUM, WAL truncated). A test confirms that an indexed identifier no longer occurs in the raw bytes of the

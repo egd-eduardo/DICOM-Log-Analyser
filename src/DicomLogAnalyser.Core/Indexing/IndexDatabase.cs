@@ -8,7 +8,7 @@ namespace DicomLogAnalyser.Core.Indexing;
 /// </summary>
 public sealed class IndexDatabase
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
     private readonly string _connectionString;
 
     public IndexDatabase(string databasePath)
@@ -59,6 +59,8 @@ public sealed class IndexDatabase
         if (version == 1) Exec(c, MigrationTo2, tx);
         // Version 3: substring search (trigram full-text index); existing events are re-indexed in place.
         if (version is 1 or 2) Exec(c, MigrationTo3, tx);
+        // Version 4: upload link capacity per gateway folder (Transfers tab).
+        if (version is 1 or 2 or 3) Exec(c, UploadLinksTable, tx);
         Exec(c, $"PRAGMA user_version={SchemaVersion};", tx);
         tx.Commit();
     }
@@ -113,6 +115,15 @@ public sealed class IndexDatabase
         ALTER TABLE sources ADD COLUMN selection_seen TEXT NULL;
         ALTER TABLE sources ADD COLUMN unselected_files INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE sources ADD COLUMN new_files INTEGER NOT NULL DEFAULT 0;
+        """;
+
+    private const string UploadLinksTable = """
+        CREATE TABLE IF NOT EXISTS upload_links (
+            source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+            folder TEXT NOT NULL,
+            mbps INTEGER NOT NULL,
+            PRIMARY KEY (source_id, folder)
+        );
         """;
 
     private const string MigrationTo3 = """
@@ -209,6 +220,12 @@ public sealed class IndexDatabase
         CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
             INSERT INTO events_fts(events_fts, rowid, message, detail, category, component) VALUES ('delete', old.id, old.message, old.detail, old.category, old.component);
         END;
+        CREATE TABLE IF NOT EXISTS upload_links (
+            source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+            folder TEXT NOT NULL,
+            mbps INTEGER NOT NULL,
+            PRIMARY KEY (source_id, folder)
+        );
         CREATE TABLE IF NOT EXISTS audit (
             id INTEGER PRIMARY KEY,
             ts_utc TEXT NOT NULL,

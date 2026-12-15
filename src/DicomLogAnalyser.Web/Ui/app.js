@@ -288,6 +288,30 @@ async function loadTransfers() {
     m.averageIntegrationSeconds === null ? '—' : `${dur(m.averageIntegrationSeconds)} average, ${dur(m.longestIntegrationSeconds)} longest`,
     (m.uploadsFailed ? `${m.uploadsFailed} failed` : '') + (m.uploadsFailed && m.uploadsPending ? ', ' : '') + (m.uploadsPending ? `${m.uploadsPending} pending` : '') || 'none',
   ]);
+  $('tr-link-default').textContent = `Gateways without a setting are assumed to have ${r.defaultLinkMbps} Mbps.` + (isAdmin() ? ' Change a link and press Save.' : '');
+  $('tr-low').textContent = String(r.lowLinkUsePercent);
+  fillTable('tr-gw', r.gateways, (/** @type {any} */ g) => {
+    /** @type {any} */
+    let link = `${num(g.linkMbps)} Mbps` + (g.linkSet ? '' : ' (default)');
+    if (isAdmin()) {
+      link = el('div', 'tr-link-edit');
+      const input = el('input'); input.type = 'number'; input.min = '1'; input.max = '100000'; input.value = String(g.linkMbps);
+      input.setAttribute('aria-label', 'Link capacity of ' + g.gateway + ' in Mbps');
+      const save = el('button', 'ghost', 'Save'); save.type = 'button';
+      save.addEventListener('click', () => saveLink(g.sourceId, g.folder, Number(input.value)).catch((e) => notify(e.message)));
+      link.append(input, el('span', 'small muted', 'Mbps'), save);
+      if (g.linkSet) {
+        const reset = el('button', 'ghost', 'Default'); reset.type = 'button'; reset.title = `Back to ${r.defaultLinkMbps} Mbps`;
+        reset.addEventListener('click', () => saveLink(g.sourceId, g.folder, null).catch((e) => notify(e.message)));
+        link.append(reset);
+      } else link.append(el('span', 'small muted', '(default)'));
+    }
+    const use = g.linkUsePercent === null ? '—' : el('span', g.linkUsePercent < r.lowLinkUsePercent ? 'warn-text' : '', `${g.linkUsePercent} %`);
+    return [g.gateway, link, num(g.uploads), per(g.uploadMbitPerSecond, 'Mbit/s'), use,
+      g.uploads ? el('span', g.lowUploads > g.uploads / 2 ? 'warn-text' : '', `${num(g.lowUploads)} of ${num(g.uploads)}`) : '—', per(g.fastestMbitPerSecond, 'Mbit/s')];
+  });
+  renderHourly(r);
+  renderCombined(r);
   fillTable('tr-dest', r.destinations, (/** @type {any} */ d) => [
     d.destinationAe, num(d.sends), num(d.files), per(d.filesPerSecond, 'files/s'), per(d.slowestFilesPerSecond, 'files/s'), d.failedFiles ? el('span', 'err-text', num(d.failedFiles)) : '0',
   ]);
@@ -301,8 +325,115 @@ async function loadTransfers() {
     const status = el('span', b.uploadStatus === 'failed' ? 'err-text' : b.uploadStatus === 'pending' ? 'warn-text' : 'ok-text', b.uploadStatus);
     return [
       utc(b.receivedTs).slice(0, 19), b.callingAe, b.modality || '—', acc, num(b.images), dur(b.receiveSeconds), per(b.imagesPerSecond, 'images/s'),
-      per(b.sizeMb, 'MB'), b.uploadSeconds === null ? '—' : `${dur(b.uploadSeconds)}, ${per(b.uploadMbitPerSecond, 'Mbit/s')}`, dur(b.integrationSeconds), status,
+      per(b.sizeMb, 'MB'), b.uploadSeconds === null ? '—' : `${dur(b.uploadSeconds)}, ${per(b.uploadMbitPerSecond, 'Mbit/s')}`,
+      b.linkUsePercent === null ? '—' : el('span', b.linkUsePercent < r.lowLinkUsePercent ? 'warn-text' : '', `${b.linkUsePercent} % of ${b.linkMbps} Mbps`),
+      dur(b.integrationSeconds), status,
     ];
+  });
+}
+
+/** @param {number} sourceId @param {string} folder @param {number | null} mbps */
+async function saveLink(sourceId, folder, mbps) {
+  if (mbps !== null && (!Number.isInteger(mbps) || mbps < 1 || mbps > 100000)) { notify('Enter the link capacity in whole Mbps, from 1 to 100000.'); return; }
+  await api('/api/transfers/links', { method: 'PUT', body: JSON.stringify({ sourceId, folder, mbps }) });
+  notify(mbps === null ? 'Link set back to the default.' : `Link saved: ${mbps} Mbps.`, true);
+  await loadTransfers();
+}
+
+/**
+ * A small accessible SVG chart with one value axis: bars (one series) or lines (one or more series), an optional
+ * dashed reference line, and a hover/keyboard readout of every series at the pointed slot.
+ * @param {HTMLElement} box
+ * @param {{labels: string[], series: {key: string, label: string, color: string, values: (number | null)[]}[], kind: 'bar' | 'line', max?: number, unit: string, ref?: {value: number, label: string}, tip: (i: number) => string[], tickEvery?: number}} o
+ */
+function miniChart(box, o) {
+  box.replaceChildren();
+  const n = o.labels.length;
+  if (!n) { box.append(el('p', 'muted small', 'Nothing to show.')); return; }
+  const width = Math.max(300, box.clientWidth || 600), H = 180, left = 48, right = 8, top = 10, bottom = 24;
+  const all = o.series.flatMap((s) => s.values.filter((v) => v !== null).map(Number));
+  const max = o.max ?? niceMax(Math.max(0, ...all, o.ref ? o.ref.value : 0));
+  const step = (width - left - right) / n;
+  const x = (/** @type {number} */ i) => left + step * (i + 0.5);
+  const y = (/** @type {number} */ v) => top + (H - top - bottom) * (1 - Math.min(v, max) / max);
+  const chart = svg('svg', { viewBox: `0 0 ${width} ${H}`, height: H, role: 'img', 'aria-label': box.getAttribute('aria-label') || '' });
+  for (const f of [0, 0.5, 1]) {
+    chart.append(svg('line', { class: 'grid', x1: left, x2: width - right, y1: y(max * f), y2: y(max * f) }));
+    const t = svg('text', { x: left - 6, y: y(max * f) + 4, 'text-anchor': 'end' }); t.textContent = `${num(max * f)}${o.unit}`; chart.append(t);
+  }
+  const every = o.tickEvery ?? Math.max(1, Math.ceil(n / Math.max(2, Math.floor((width - left) / 70))));
+  for (let i = 0; i < n; i += every) { const t = svg('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }); t.textContent = o.labels[i]; chart.append(t); }
+  if (o.kind === 'bar') {
+    const s = o.series[0]; const bw = Math.max(2, step - 4);
+    s.values.forEach((v, i) => { if (v !== null && v > 0) chart.append(svg('rect', { x: x(i) - bw / 2, y: y(v), width: bw, height: Math.max(1, H - bottom - y(v)), rx: Math.min(4, bw / 2), fill: s.color })); });
+  } else {
+    for (const s of o.series) {
+      let d = ''; let pen = false;
+      s.values.forEach((v, i) => { if (v === null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1) + ' '; pen = true; });
+      chart.append(svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    }
+  }
+  if (o.ref) {
+    chart.append(svg('line', { class: 'ref', x1: left, x2: width - right, y1: y(o.ref.value), y2: y(o.ref.value) }));
+    const t = svg('text', { x: width - right - 4, y: y(o.ref.value) - 4, 'text-anchor': 'end' }); t.textContent = o.ref.label; chart.append(t);
+  }
+  const cross = svg('line', { class: 'cross', y1: top, y2: H - bottom, x1: 0, x2: 0, visibility: 'hidden' });
+  chart.append(cross);
+  box.append(chart);
+  if (o.series.length > 1) {
+    const legend = el('div', 'act-legend');
+    for (const s of o.series) { const k = el('span', 'act-key'); k.style.color = s.color; const item = el('span', 'small'); item.append(k, ' ' + s.label); legend.append(item); }
+    box.append(legend);
+  }
+  const tip = el('div', 'act-tip hidden'); tip.setAttribute('role', 'status'); box.append(tip);
+  let at = -1;
+  const show = (/** @type {number} */ i) => {
+    at = Math.max(0, Math.min(n - 1, i));
+    cross.setAttribute('x1', String(x(at))); cross.setAttribute('x2', String(x(at))); cross.setAttribute('visibility', 'visible');
+    const lines = o.tip(at);
+    tip.replaceChildren(el('div', 't', lines[0]), ...lines.slice(1).map((l) => el('div', '', l)));
+    tip.classList.remove('hidden');
+    const px = x(at) * box.clientWidth / width;
+    tip.style.left = (px > box.clientWidth / 2 ? Math.max(0, px - tip.offsetWidth - 12) : px + 12) + 'px';
+  };
+  box.onpointermove = (/** @type {PointerEvent} */ ev) => { const r = chart.getBoundingClientRect(); const vx = (ev.clientX - r.left) * width / r.width; if (vx >= left) show(Math.floor((vx - left) / step)); };
+  box.onpointerleave = () => { tip.classList.add('hidden'); cross.setAttribute('visibility', 'hidden'); };
+  box.onkeydown = (/** @type {KeyboardEvent} */ ev) => {
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { ev.preventDefault(); show((at < 0 ? 0 : at) + (ev.key === 'ArrowRight' ? 1 : -1)); }
+    else if (ev.key === 'Escape') box.onpointerleave?.(new PointerEvent('pointerleave'));
+  };
+}
+
+/** @param {any} r */
+function renderHourly(r) {
+  const hours = r.hours || [];
+  miniChart($('tr-hourly'), {
+    labels: hours.map((/** @type {any} */ h) => String(h.hour).padStart(2, '0') + ':00'),
+    series: [{ key: 'use', label: 'Use of link', color: 'var(--s1)', values: hours.map((/** @type {any} */ h) => h.linkUsePercent) }],
+    kind: 'bar', max: 100, unit: ' %', tickEvery: 3,
+    ref: { value: r.lowLinkUsePercent, label: `low (${r.lowLinkUsePercent} %)` },
+    tip: (i) => { const h = hours[i]; return [`${String(h.hour).padStart(2, '0')}:00 to ${String(h.hour).padStart(2, '0')}:59`, `${num(h.uploads)} upload(s)`, h.uploads ? `${per(h.uploadMbitPerSecond, 'Mbit/s')} average, ${h.linkUsePercent} % of the link` : 'no upload']; },
+  });
+}
+
+/** @param {any} r */
+function renderCombined(r) {
+  const c = r.combined;
+  const box = $('tr-combined');
+  if (!c) { $('tr-comb-summary').textContent = ''; box.replaceChildren(el('p', 'muted small', 'No completed upload in this period.')); return; }
+  const slotMin = c.slotMs / 60000;
+  $('tr-comb-summary').textContent = `Busiest minute: ${per(c.peakMbitPerSecond, 'Mbit/s')} at ${utc(c.peakTs).slice(0, 16)} UTC with ${c.peakUploadsAtOnce} upload(s) at once; at most ${c.mostUploadsAtOnce} upload(s) ran at the same time. `
+    + `The gateways' own links add up to ${num(c.totalLinkMbps)} Mbps; compare the busiest minutes with the capacity of the data centre's link to the cloud (ExpressRoute).`
+    + (c.localTimes ? ' Some sources have no time zone set, so their uploads may be shifted against the others.' : '');
+  const label = (/** @type {number} */ ms) => (slotMin >= 1440 ? new Date(ms).toISOString().slice(5, 10) : new Date(ms).toISOString().slice(11, 16));
+  miniChart(box, {
+    labels: c.slots.map((/** @type {any} */ s) => label(s.startMs)),
+    series: [
+      { key: 'peak', label: 'Busiest minute (Mbit/s)', color: 'var(--s2)', values: c.slots.map((/** @type {any} */ s) => s.peakMbitPerSecond) },
+      { key: 'avg', label: `Average over ${slotMin >= 60 ? slotMin / 60 + ' h' : slotMin + ' min'} (Mbit/s)`, color: 'var(--s1)', values: c.slots.map((/** @type {any} */ s) => s.averageMbitPerSecond) },
+    ],
+    kind: 'line', unit: '',
+    tip: (i) => { const s = c.slots[i]; return [`${utc(s.startMs).slice(0, 16)} UTC, ${slotMin >= 60 ? slotMin / 60 + ' h' : slotMin + ' min'}`, `${per(s.peakMbitPerSecond, 'Mbit/s')} busiest minute`, `${per(s.averageMbitPerSecond, 'Mbit/s')} average`, `${s.mostAtOnce} upload(s) at once at most`]; },
   });
 }
 
@@ -1121,7 +1252,12 @@ function sourceActions(s) {
   del.addEventListener('click', async () => {
     const what = s.kind === 'bundle' ? 'the imported files and all their indexed events' : 'its indexed events (the original folder is not touched)';
     if (!window.confirm(`Delete "${s.label}" and ${what}?`)) return;
-    try { await api('/api/sources/' + s.id, { method: 'DELETE' }); notify('Deletion queued.', true); pollScan(); } catch (e) { notify(/** @type {Error} */ (e).message); }
+    try {
+      await api('/api/sources/' + s.id, { method: 'DELETE' });
+      notify(`"${s.label}" is being deleted; it is removed from the list now and its events are erased in the background.`, true);
+      await loadSources();
+      pollScan();
+    } catch (e) { notify(/** @type {Error} */ (e).message); }
   });
   wrap.append(del);
   return wrap;
